@@ -82,11 +82,12 @@ describe("platform database built from all migrations", () => {
     ]);
   });
 
-  it("seeds no permission codes yet", async () => {
-    const { rows } = await client.query<{ count: string }>(
-      "SELECT count(*) FROM platform_permission",
+  it("seeds the 49 platform permission codes and 109 role permissions", async () => {
+    const { rows } = await client.query<{ permissions: string; links: string }>(
+      `SELECT (SELECT count(*) FROM platform_permission) AS permissions,
+              (SELECT count(*) FROM platform_role_permission) AS links`,
     );
-    expect(rows[0]!.count).toBe("0");
+    expect(rows[0]).toEqual({ permissions: "49", links: "109" });
   });
 
   it("gives new rows a UUID v7 primary key", async () => {
