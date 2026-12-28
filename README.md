@@ -165,6 +165,31 @@ pnpm migrate:check      # fail if the migrations and schema.prisma differ
 
 To change the schema: edit `schema.prisma`, then run `pnpm exec prisma migrate dev --name <short-name>` to create a new migration. Never edit a migration that has already been merged.
 
+## Audit log
+
+Every audit event holds the hash of the event before it, so a change to the log can be
+found. To check the whole log, run this in the worker container:
+
+```bash
+podman exec esim-platform_platform-worker_1 node dist/audit-verify.js
+```
+
+Or without containers, from the root of the repo:
+
+```bash
+pnpm --filter @esim-platform/platform-api build
+node apps/platform-api/dist/audit-verify.js
+```
+
+| Exit code | Meaning | Prints |
+|---|---|---|
+| 0 | The log is good | The latest hash |
+| 1 | The log is broken | The first broken row's position and id |
+| 2 | The check could not run | A short reason |
+
+It only reads, needs only `DATABASE_URL_FILE`, and never prints the details of an event.
+How to write events is in `apps/platform-api/src/modules/audit/README.md`.
+
 ## Checks
 
 ```bash

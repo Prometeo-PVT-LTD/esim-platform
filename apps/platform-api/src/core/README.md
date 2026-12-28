@@ -18,6 +18,10 @@ Shared building blocks every module uses. Built so far:
   process with one message listing every problem by variable name.
 - `database/`: the Prisma client (`PrismaService`). Its URL comes from the SecretStore
   (`DATABASE_URL`); it connects on the first query.
+- `request-id.ts`: gives every request an id. A valid `X-Request-Id` (1 to 200 visible
+  ASCII characters) is kept, otherwise a new UUID is made. The id is returned in the same
+  response header. Controllers get it with the `@RequestId()` parameter and pass it on to
+  the audit writer.
 
 `APP_ENV` decides the safety checks for a live server (such as a non-empty
 `ADMIN_ALLOWED_IPS`); `NODE_ENV` only decides whether the local `.env` is loaded.
