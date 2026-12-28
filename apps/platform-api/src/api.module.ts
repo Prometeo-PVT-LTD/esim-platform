@@ -1,4 +1,8 @@
-import { Module } from "@nestjs/common";
+import { type DynamicModule, Module } from "@nestjs/common";
+import { ConfigModule } from "./core/config/config.module.js";
+import { DatabaseModule } from "./core/database/database.module.js";
+import { SecretStoreModule } from "./core/secrets/secret-store.module.js";
+import type { Settings } from "./core/startup.js";
 import { HealthModule } from "./health/health.module.js";
 import { AuthModule } from "./modules/auth/auth.module.js";
 import { PermissionsModule } from "./modules/permissions/permissions.module.js";
@@ -9,18 +13,26 @@ import { ProvisioningModule } from "./modules/provisioning/provisioning.module.j
 import { SecretsModule } from "./modules/secrets/secrets.module.js";
 import { DeployModule } from "./modules/deploy/deploy.module.js";
 
-/** Everything the HTTP API loads. */
-@Module({
-  imports: [
-    HealthModule,
-    AuthModule,
-    PermissionsModule,
-    AuditModule,
-    TenantsModule,
-    PlansModule,
-    ProvisioningModule,
-    SecretsModule,
-    DeployModule,
-  ],
-})
-export class ApiModule {}
+/** Everything the HTTP API loads. The settings are loaded once, before Nest starts. */
+@Module({})
+export class ApiModule {
+  static forRoot(settings: Settings): DynamicModule {
+    return {
+      module: ApiModule,
+      imports: [
+        ConfigModule.forRoot(settings.config),
+        SecretStoreModule.forRoot(settings.secrets),
+        DatabaseModule,
+        HealthModule,
+        AuthModule,
+        PermissionsModule,
+        AuditModule,
+        TenantsModule,
+        PlansModule,
+        ProvisioningModule,
+        SecretsModule,
+        DeployModule,
+      ],
+    };
+  }
+}

@@ -1,7 +1,26 @@
-# Local development only. Run from the repo root:
+# Local development only. Run from the repo root (see the README, "Run it with Podman"):
 #   podman compose --env-file .env -f infra/compose.yaml up --build -d
+# Before the first run, create the secret files in .secrets/: sh scripts/dev-secrets.sh
 # The ports are open on this machine only.
 name: esim-platform
+
+# Settings shared by platform-api and platform-worker. Plain values are set here for local
+# use; each secret is a file mounted under /run/secrets/, and its *_FILE variable holds
+# that path.
+x-platform-environment:
+  &platform-environment # development: an empty ADMIN_ALLOWED_IPS is allowed (the office IP check is off)
+  APP_ENV: development
+  ADMIN_ALLOWED_IPS: ""
+  DATABASE_URL_FILE: /run/secrets/database_url
+  STAFF_JWT_SIGNING_KEY_FILE: /run/secrets/staff_jwt_signing_key
+  SUPPORT_TOKEN_SIGNING_KEY_FILE: /run/secrets/support_token_signing_key
+  ENCRYPTION_KEY_FILE: /run/secrets/encryption_key
+
+x-platform-secrets: &platform-secrets
+  - database_url
+  - staff_jwt_signing_key
+  - support_token_signing_key
+  - encryption_key
 
 services:
   postgres:
@@ -21,13 +40,32 @@ services:
       retries: 10
 
   platform-api:
+    image: localhost/esim-platform-api
     build:
       context: ..
       dockerfile: infra/platform-api.Containerfile
     environment:
+      <<: *platform-environment
       SWAGGER_ENABLED: "true"
+    secrets: *platform-secrets
     ports:
       - "127.0.0.1:5000:5000"
+    # waits for the database with "up -d" (podman-compose 1.6 ignores it with an attached "up")
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # The provisioning worker: the same image as platform-api, started with the worker command.
+  platform-worker:
+    image: localhost/esim-platform-api
+    command: ["node", "dist/main.worker.js"]
+    environment: *platform-environment
+    secrets: *platform-secrets
+    depends_on:
+      postgres:
+        condition: service_healthy
+      platform-api:
+        condition: service_started
 
   platform-admin:
     build:
@@ -39,6 +77,18 @@ services:
       - "127.0.0.1:3100:3100"
     depends_on:
       - platform-api
+
+# Local secret files: one value per file, in .secrets/ in the repo root (never committed).
+# Created by scripts/dev-secrets.sh.
+secrets:
+  database_url:
+    file: ../.secrets/database_url
+  staff_jwt_signing_key:
+    file: ../.secrets/staff_jwt_signing_key.pem
+  support_token_signing_key:
+    file: ../.secrets/support_token_signing_key.pem
+  encryption_key:
+    file: ../.secrets/encryption_key
 
 volumes:
   platform-db:

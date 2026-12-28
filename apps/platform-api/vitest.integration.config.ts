@@ -1,7 +1,8 @@
 import { defineConfig } from "vitest/config";
 
-// Database tests. They need DATABASE_URL (a Postgres user that may create databases)
-// and build their own throwaway database from all migrations.
+// Database tests. They need a Postgres user that may create databases: DATABASE_URL in
+// CI, or the file named by DATABASE_URL_FILE in the repo root .env on a developer
+// machine. Each test builds its own throwaway database from all migrations.
 export default defineConfig({
   test: {
     include: ["test/integration/**/*.int.test.ts"],
