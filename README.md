@@ -24,12 +24,53 @@ Tenant code lives in the separate `esim-tenant` repo and is never copied here.
 | API documentation (Swagger) | http://localhost:5000/docs |
 | Postgres | localhost:5433 |
 
+## Settings and secrets
+
+**Plain settings** come from the environment. On your own machine they are read from the
+repo-root `.env` (copy `.env.example`); the containers get them from `infra/compose.yaml`.
+
+| Variable | What it is |
+|---|---|
+| `APP_ENV` | `production` or `development`. Unset means `production`, so the safety checks apply |
+| `PORT` | Port of the API. Default 5000 |
+| `ADMIN_ALLOWED_IPS` | IP addresses or CIDR ranges allowed to use the admin app, comma-separated. Empty is allowed only when `APP_ENV` is `development` (the check is then off) |
+
+**Secrets** are never in `.env`, the code or the database. Each one is a file, and its
+`*_FILE` variable holds the file's path. Locally the files live in `.secrets/` in the repo
+root, which git and the image build both ignore.
+
+| Variable | File in `.secrets/` | What it holds |
+|---|---|---|
+| `DATABASE_URL_FILE` | `database_url.local` (your machine), `database_url` (containers) | The platform database URL |
+| `STAFF_JWT_SIGNING_KEY_FILE` | `staff_jwt_signing_key.pem` | Ed25519 private key (PEM) that signs staff login tokens |
+| `SUPPORT_TOKEN_SIGNING_KEY_FILE` | `support_token_signing_key.pem` | A **different** Ed25519 private key that signs break-glass support tokens. Tenants get its public key |
+| `ENCRYPTION_KEY_FILE` | `encryption_key` | 32 random bytes in base64, for encrypting values such as TOTP secrets |
+
+Create them with the script, after setting `PLATFORM_DB_USER`, `PLATFORM_DB_PASSWORD` and
+`PLATFORM_DB_NAME` in `.env`:
+
+```bash
+sh scripts/dev-secrets.sh
+```
+
+It creates only the files that are missing and prints their names, never the values.
+Running it again changes nothing. To replace a file, delete it first and run the script
+again. It needs Node and `openssl`.
+
+At startup the API and the worker check every setting and secret: each file must exist and
+not be empty, both keys must be Ed25519 private keys and must differ, and the encryption
+key must be exactly 32 bytes. If anything is wrong they stop with a list of the variable
+names to fix. Secret values are never printed or logged.
+
 ## Run it without containers
 
-You need Node 22.23.5 and pnpm 12.26.0.
+You need Node 22.23.5 and pnpm 12.26.0, a filled-in `.env` and the files in `.secrets/`
+(see "Settings and secrets" above). The database must be running and migrated:
 
 ```bash
 pnpm install
+podman compose --env-file .env -f infra/compose.yaml up -d postgres
+pnpm --filter @esim-platform/platform-api db:migrate
 pnpm dev
 ```
 
@@ -62,8 +103,20 @@ Then, from the root of the repo:
 
 ```bash
 cp .env.example .env       # then set PLATFORM_DB_PASSWORD in .env
+sh scripts/dev-secrets.sh  # creates the files in .secrets/
 podman compose --env-file .env -f infra/compose.yaml up --build -d
 ```
+
+**Always use `up -d`.** The API and the worker wait for the database to be healthy only
+with `up -d`: `podman-compose` 1.6 ignores that wait when `up` runs attached.
+
+This starts four containers: `postgres`, `platform-api`, `platform-worker` and
+`platform-admin`. The API and the worker use the same image; only the start command differs.
+Each secret file is mounted into them under `/run/secrets/`.
+
+If a file in `.secrets/` is missing, Podman stops with an error such as
+`statfs .../.secrets/encryption_key: no such file or directory`. Run
+`sh scripts/dev-secrets.sh` and start again.
 
 Stop `pnpm dev` first, because both use the same ports.
 
@@ -73,6 +126,7 @@ Check that it works:
 curl http://localhost:5000/health        # {"status":"ok"}
 curl http://localhost:3100/api/health    # the same answer, through the website
 podman compose --env-file .env -f infra/compose.yaml exec postgres pg_isready
+podman logs esim-platform_platform-worker_1   # "Worker started. No jobs are registered yet."
 ```
 
 Stop it:
@@ -90,7 +144,9 @@ The platform database schema lives in `apps/platform-api/prisma/`:
 - `schema.prisma`: the 19 platform tables
 - `migrations/`: the SQL that builds the database, applied in order
 
-Prisma reads `DATABASE_URL` from the root `.env` (see `.env.example`; port 5433 is the Postgres from compose). Start Postgres first:
+Prisma reads the database URL from the file named by `DATABASE_URL_FILE` in the root
+`.env` (`.secrets/database_url.local`, port 5433: the Postgres from compose). CI sets
+`DATABASE_URL` directly instead. Start Postgres first:
 
 ```bash
 podman compose --env-file .env -f infra/compose.yaml up -d postgres
@@ -100,12 +156,12 @@ Then, from `apps/platform-api`:
 
 ```bash
 pnpm db:migrate         # apply all migrations to the local database
-pnpm db:reset           # wipe the local database and rebuild it from all migrations
+pnpm db:reset           # wipe the local database and rebuild it from all migrations (asks first)
 pnpm test:integration   # build a throwaway database from all migrations and test it
 pnpm migrate:check      # fail if the migrations and schema.prisma differ
 ```
 
-`db:reset` only runs against `127.0.0.1` or `localhost` on port 5433, so it can never wipe a database on a server. The integration tests create and drop their own database and never touch the local data.
+`db:reset` only runs against `127.0.0.1` or `localhost` on port 5433, so it can never wipe a database on a server, and Prisma asks for confirmation before it wipes anything. It refuses to run while a plain `DATABASE_URL` is set. The integration tests create and drop their own database and never touch the local data.
 
 To change the schema: edit `schema.prisma`, then run `pnpm exec prisma migrate dev --name <short-name>` to create a new migration. Never edit a migration that has already been merged.
 
@@ -122,6 +178,6 @@ Every pull request into `dev` or `main` also runs integration tests, the migrati
 
 ## Rules
 
-- Never commit secrets. `.env` is ignored by git; only `.env.example` is committed.
+- Never commit secrets. `.env` and `.secrets/` are ignored by git; only `.env.example` is committed.
 - The database stores only the names of secrets, never their values.
 - API documentation is in Swagger. Document every new endpoint there.
