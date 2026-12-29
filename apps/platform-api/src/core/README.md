@@ -6,6 +6,7 @@ Shared building blocks every module uses. Built so far:
   at startup. Any module can inject the read-only result with the `PLATFORM_CONFIG`
   token. On a local machine, `local-env.ts` also loads the repo-root `.env` (never when
   `NODE_ENV` is `production`, and never over a variable that is already set).
+  `deploy-config.ts` holds the settings for deploying tenants, which only the worker reads.
 - `secrets/`: the `SecretStore` interface (`get`, `put`, `rotate`, `delete`, all
   asynchronous; secrets are referred to by name only) and `FileSecretStore`, which reads
   the platform's own secrets from the files named by their `*_FILE` variables (Podman
@@ -13,7 +14,7 @@ Shared building blocks every module uses. Built so far:
   It checks that both signing keys are Ed25519 private keys and differ, and that the
   encryption key is 32 bytes. Any module can inject it with the `SECRET_STORE` token.
   Values are never logged, printed or put in error messages. The store that writes tenant
-  secrets comes later, in `src/modules/secrets`.
+  secrets is in `src/modules/secrets`.
 - `startup.ts`: loads the settings and secrets once, before Nest starts, and stops the
   process with one message listing every problem by variable name.
 - `database/`: the Prisma client (`PrismaService`). Its URL comes from the SecretStore

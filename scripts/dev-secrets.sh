@@ -4,7 +4,7 @@
 #
 #   sh scripts/dev-secrets.sh
 #
-# Needs Node (for the two Ed25519 keys) and openssl (for the encryption key). The two
+# Needs Node (for the two Ed25519 keys) and openssl (for the encryption key and passwords). The two
 # database URL files are built from PLATFORM_DB_USER, PLATFORM_DB_PASSWORD and
 # PLATFORM_DB_NAME in the repo root .env, so set those first.
 #
@@ -60,6 +60,33 @@ encryption_key() {
   fi
 }
 
+# A random password: 32 bytes, hex.
+password() {
+  exists "$1" && return 0
+  tmp="$1.tmp.$$"
+  if openssl rand -hex 32 >"$tmp" 2>/dev/null; then
+    mv "$tmp" "$1"
+    echo "created: $1"
+  else
+    rm -f "$tmp"
+    echo "failed:  $1 (openssl rand did not work)" >&2
+    problems=1
+  fi
+}
+
+# The URL the worker uses to create tenant databases, from the password file. The password
+# is hex, so it needs no encoding.
+tenant_admin_url() {
+  exists "$1" && return 0
+  if [ ! -s "$2" ]; then
+    echo "skipped: $1 ($2 is missing)" >&2
+    problems=1
+    return 0
+  fi
+  printf 'postgresql://strata_provisioner:%s@%s/postgres\n' "$(cat "$2")" "$3" >"$1"
+  echo "created: $1"
+}
+
 # A database URL for the given host and port, from the values in .env. The user, password
 # and database name are URL-encoded, so special characters are safe.
 database_url() {
@@ -97,6 +124,12 @@ database_url "$DIR/database_url" postgres 5432
 ed25519_key "$DIR/staff_jwt_signing_key.pem"
 ed25519_key "$DIR/support_token_signing_key.pem"
 encryption_key "$DIR/encryption_key"
+# The tenant database server (the "tenant-postgres" service). It takes the two passwords only
+# when its volume is empty, so a new password file also needs a new volume and a new URL file.
+password "$DIR/tenant_db_superuser_password"
+password "$DIR/tenant_db_provisioner_password"
+# Read by the worker on this machine.
+tenant_admin_url "$DIR/tenant_db_admin_url.local" "$DIR/tenant_db_provisioner_password" 127.0.0.1:5435
 
 if [ "$problems" -ne 0 ]; then
   echo "Some files were not created. Fix the messages above and run the script again." >&2

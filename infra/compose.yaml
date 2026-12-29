@@ -45,6 +45,29 @@ services:
       timeout: 3s
       retries: 10
 
+  # The database server for tenants: one database and one user for each. Separate from the
+  # platform's own. The worker creates them as strata_provisioner (tenant-postgres/init.sh).
+  tenant-postgres:
+    image: docker.io/library/postgres:18.7
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/tenant_db_superuser_password
+    secrets:
+      - tenant_db_superuser_password
+      - tenant_db_provisioner_password
+    ports:
+      - "127.0.0.1:5435:5432"
+    networks:
+      - tenants
+    volumes:
+      - tenant-platform-db:/var/lib/postgresql
+      - ./tenant-postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    healthcheck:
+      # over TCP, which answers only after init.sh has finished
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   platform-api:
     image: localhost/esim-platform-api
     build:
@@ -101,13 +124,22 @@ secrets:
     file: ../.secrets/support_token_signing_key.pem
   encryption_key:
     file: ../.secrets/encryption_key
+  tenant_db_superuser_password:
+    file: ../.secrets/tenant_db_superuser_password
+  tenant_db_provisioner_password:
+    file: ../.secrets/tenant_db_provisioner_password
 
 volumes:
   platform-db:
+  tenant-platform-db:
 
-# A fixed subnet, so the admin app's address above never changes.
 networks:
+  # A fixed subnet, so the admin app's address above never changes.
   default:
     ipam:
       config:
         - subnet: 10.213.0.0/24
+  # Shared by tenant-postgres and the tenant containers the worker starts. The fixed name is
+  # the worker's TENANT_NETWORK.
+  tenants:
+    name: strata-tenants

@@ -22,7 +22,7 @@
     "test:integration": {
       "dependsOn": ["^build", "db:generate"],
       "cache": false,
-      "env": ["DATABASE_URL"]
+      "env": ["DATABASE_URL", "PODMAN_SOCKET"]
     },
     "migrate:check": {
       "dependsOn": ["^build", "db:generate"],
