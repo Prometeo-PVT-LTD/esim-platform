@@ -6,7 +6,7 @@ import { AuditWriter } from "../audit/audit-writer.js";
 import { type AuthRequestContext, authEvent, staffOrUnknown } from "./auth-audit.js";
 import { SignInFailed, type SignInFailureReason, SignInRateLimited } from "./auth-errors.js";
 import { AuthRepository, type SignInUser } from "./auth.repository.js";
-import { IpRateLimit } from "./ip-rate-limit.js";
+import { FailedAttempts } from "./failed-attempts.js";
 import { MfaTokenStore, passwordFingerprint } from "./mfa-token-store.js";
 import { verifyPassword } from "./password.js";
 import { type IssuedSession, SessionService } from "./session.service.js";
@@ -53,7 +53,7 @@ export class SignInService {
     private readonly prisma: PrismaService,
     private readonly repository: AuthRepository,
     private readonly mfaTokens: MfaTokenStore,
-    private readonly ipLimit: IpRateLimit,
+    private readonly attempts: FailedAttempts,
     private readonly encryption: Encryption,
     private readonly sessions: SessionService,
     private readonly audit: AuditWriter,
@@ -137,11 +137,7 @@ export class SignInService {
   }
 
   private async refuseIfLimited(context: AttemptContext): Promise<void> {
-    if (!this.ipLimit.isLimited(context.ip)) return;
-    if (this.ipLimit.firstRefusalInWindow(context.ip)) {
-      await this.audit.appendAlone(authEvent("auth.rate_limited", { type: "unknown" }, context));
-    }
-    throw new SignInRateLimited();
+    if (await this.attempts.isLimited(context)) throw new SignInRateLimited();
   }
 
   /** Counts the failure for the IP, audits it and throws. */
@@ -150,45 +146,21 @@ export class SignInService {
     reason: SignInFailureReason,
     userId: string | null,
   ): Promise<never> {
-    this.ipLimit.recordFailure(context.ip);
-    await this.audit.appendAlone(failureEvent(context, reason, userId));
+    await this.attempts.countForIp(context, failureEvent(context, reason, userId));
     throw new SignInFailed(reason, userId);
   }
 
-  /**
-   * Counts the failure for the IP and the account, audits it and throws. The count, a lock
-   * it causes, the sessions the lock ends and their audit rows are saved together. When
-   * this failure locks the account, its MFA tokens end too ("used up by a lockout").
-   */
+  /** Counts the failure for the IP and the account (see FailedAttempts), audits it and throws. */
   private async failAndCount(
     context: AttemptContext,
     reason: SignInFailureReason,
     user: SignInUser,
   ): Promise<never> {
-    this.ipLimit.recordFailure(context.ip);
-    const now = this.clock.now();
-    const { lockedNow } = await this.prisma.$transaction(async (tx) => {
-      const result = await this.repository.recordFailure(tx, user.id, now);
-      const actor = staffOrUnknown(user.id);
-      await this.audit.append(tx, failureEvent(context, reason, user.id));
-      if (result.lockedNow) {
-        await this.audit.append(
-          tx,
-          authEvent("auth.locked", actor, context, {
-            failedLoginCount: result.failedLoginCount,
-            lockedUntil: result.lockedUntil,
-          }),
-        );
-        for (const sessionId of result.revokedSessionIds) {
-          await this.audit.append(
-            tx,
-            authEvent("auth.session.revoked", actor, context, { sessionId, reason: "locked" }),
-          );
-        }
-      }
-      return result;
-    });
-    if (lockedNow) this.mfaTokens.removeForUser(user.id);
+    const lockedNow = await this.attempts.countForAccount(
+      context,
+      user.id,
+      failureEvent(context, reason, user.id),
+    );
     throw new SignInFailed(reason, user.id, lockedNow);
   }
 }

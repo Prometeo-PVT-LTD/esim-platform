@@ -44,22 +44,33 @@ Both are `HttpOnly; SameSite=Strict; Path=/`, and `Secure` everywhere except
   no longer active is refused on their very next request.
 - `POST /auth/sign-out` ends the session of the cookies sent (even if the access token has
   expired), deletes both cookies, and always answers 204.
-- `GET /auth/me` returns `{ id, name, username, role, permissions }`, so the admin app can
-  hide what the person cannot do. The API still checks every action itself.
+- `GET /auth/me` returns `{ id, name, username, role, permissions, mfaVerifiedUntil }`.
+  `permissions` is `[{ code, requiresMfa }]`, so the admin app can hide what the person
+  cannot do and ask for a 2FA code before an action marked MFA. The API still checks every
+  action itself.
 
 ### Protecting an endpoint
 
-```ts
-@Get("tenants")
-@UseGuards(StaffAuthGuard)
-list(@CurrentStaff() staff: StaffPrincipal) {
-  // staff.userId, staff.sessionId
-}
-```
+Every route declares who may call it: `@Public()`, `@SignedIn()` or
+`@RequirePermission(code)`. The access guard checks the token, then reads the database once:
+the session is open and within its 12 hours, the user is active, and the role's permissions.
+Without a valid session it answers 401 `{"message":"Not signed in"}`. How to protect a route,
+and the office IP check, are in `../permissions/README.md`.
 
-`StaffAuthGuard` checks the access token, then reads the database once: the session is not
-revoked and within its 12 hours, and the user is active. Otherwise it answers 401
-`{"message":"Not signed in"}`. It does not check permissions.
+### The extra 2FA prompt
+
+`POST /auth/mfa { code }` (signed in, no permission needed) is for the 15 actions marked MFA,
+which answer 403 `mfa_required` until a code is confirmed.
+
+- A correct code sets `platform_session.mfa_verified_at`. Those actions are then allowed for
+  5 minutes, in this session only. Answers 204.
+- The rules are the sign-in code's: each code works once (the code used to sign in too);
+  wrong codes count toward the account lock (5, which also ends the session) and the per-IP
+  limit, shared with sign-in.
+- A wrong or used code: 400 `{"error":{"code":"wrong_code"}}`. Over the per-IP limit: 429
+  `{"error":{"code":"too_many_attempts"}}`, even for a correct code.
+- A correct code does not reset the failed-attempt count, and signing in does not count as
+  a confirmed code.
 
 ### The Origin check
 
@@ -110,11 +121,14 @@ person typed (username, password, code) and tokens are never recorded.
 |---|---|---|---|
 | `auth.sign_in.succeeded` | The code step completes a sign-in | the user | `sessionId` |
 | `auth.sign_in.failed` | The password step fails | the user, or empty when no staff member matches | `reason`: `unknown_user`, `wrong_password`, `locked`, `disabled`, `invited` |
-| `auth.mfa.failed` | The code step fails | the user, or empty for an unknown MFA token | `reason`: `wrong_code`, `mfa_token_invalid`, or the account's status if it changed after the password step |
+| `auth.mfa.failed` | The code step fails, or a wrong code at `POST /auth/mfa` | the user, or empty for an unknown MFA token | `reason`: `wrong_code`, `mfa_token_invalid`, or the account's status if it changed after the password step. From `POST /auth/mfa`: `reason: wrong_code`, `purpose: step_up` |
+| `auth.mfa.verified` | A correct code at `POST /auth/mfa` | the user | `sessionId` |
 | `auth.locked` | A failure locks the account | the user | `failedLoginCount`, `lockedUntil` |
 | `auth.session.revoked` | The system ends a session | the user | `sessionId`, `reason`: `reused`, `expired`, `idle`, `user_inactive`, `locked` |
 | `auth.signed_out` | The person signs out of an open session | the user | `sessionId` |
-| `auth.rate_limited` | An IP reaches the limit (once per IP per 15 minutes, sign-in and setup together) | empty | |
+| `auth.rate_limited` | An IP reaches the limit (once per IP per 15 minutes; sign-in, setup and `POST /auth/mfa` together) | empty | |
+| `auth.ip_denied` | A request from outside `ADMIN_ALLOWED_IPS` (once per IP per 15 minutes) | empty | `method` |
+| `permission.denied` | Written by the access guard: the role lacks the permission a route needs | the user | `permission`, `method`, `route` |
 | `auth.owner.created` | `create-owner` (actor `system`, no request id) | empty | `userId` of the new owner |
 | `auth.owner.link_renewed` | `create-owner --renew-link` (actor `system`, no request id) | empty | `userId`, `revokedInvites` |
 | `auth.setup.completed` | The first 2FA code on the setup link | the user | `inviteId` |
@@ -146,9 +160,10 @@ to the admin app, which forwards `/api/*` to this API, so the address travels in
 
 ## Kept in memory
 
-The MFA tokens and the per-IP failure counts live in the API process, not the database. v1
-runs one API process. A restart signs nobody out (sessions are in the database), but
-unfinished sign-ins must start again and the IP counts start from zero. Running more than
+The MFA tokens, the per-IP failure counts and the list of IPs already audited as
+`auth.ip_denied` live in the API process, not the database. v1 runs one API process. A
+restart signs nobody out (sessions are in the database), but unfinished sign-ins must start
+again and the IP counts start from zero. Running more than
 one API process would need these moved to a shared store.
 
 ## Settings
@@ -157,6 +172,7 @@ one API process would need these moved to a shared store.
 |---|---|
 | `ADMIN_APP_ORIGIN` | Required. The Origin check and the setup link, e.g. `https://admin.example.com` (https in production) |
 | `TRUSTED_PROXIES` | Who may set `X-Forwarded-For` (see above) |
+| `ADMIN_ALLOWED_IPS` | The office IP list (see `../permissions/README.md`); empty only in development, which turns the check off |
 | `STAFF_JWT_SIGNING_KEY_FILE` | Signs and checks access tokens (Ed25519) |
 | `ENCRYPTION_KEY_FILE` | Encrypts each 2FA secret (AES-256-GCM, tied to its user's row) |
 
@@ -169,6 +185,7 @@ cookies in a file:
 curl -i -H "Origin: http://localhost:3100" -H "Content-Type: application/json" -d '{"username":"owner","password":"<your password>"}' http://localhost:5000/auth/sign-in
 curl -i -c cookies.txt -H "Origin: http://localhost:3100" -H "Content-Type: application/json" -d '{"mfaToken":"<from the step before>","code":"<from your app>"}' http://localhost:5000/auth/sign-in/code
 curl -b cookies.txt http://localhost:5000/auth/me
+curl -i -b cookies.txt -X POST -H "Origin: http://localhost:3100" -H "Content-Type: application/json" -d '{"code":"<a new code from your app>"}' http://localhost:5000/auth/mfa
 curl -i -b cookies.txt -c cookies.txt -X POST -H "Origin: http://localhost:3100" http://localhost:5000/auth/refresh
 curl -i -b cookies.txt -c cookies.txt -X POST -H "Origin: http://localhost:3100" http://localhost:5000/auth/sign-out
 ```
@@ -180,10 +197,13 @@ Delete `cookies.txt` when you are done.
 
 | File | What |
 |---|---|
-| `auth.controller.ts` | Sign-in, refresh, sign-out, `/auth/me` |
-| `sign-in.service.ts` | The two sign-in steps, lock and per-IP limit |
+| `auth.controller.ts` | Sign-in, refresh, sign-out, `/auth/me`, `/auth/mfa` |
+| `sign-in.service.ts` | The two sign-in steps |
+| `step-up.service.ts` | The extra 2FA prompt (`POST /auth/mfa`) |
+| `failed-attempts.ts` | Counting failed attempts: the lock and the per-IP limit, for sign-in and `/auth/mfa` |
 | `session.service.ts` | Sessions: create, refresh, revoke, the per-request check |
-| `staff-auth.guard.ts` | `StaffAuthGuard` and `@CurrentStaff()` |
+| `current-staff.ts` | `@CurrentStaff()`: the signed-in staff member the access guard found |
+| `office-ip.ts`, `office-ip.middleware.ts` | The office IP check |
 | `setup.controller.ts`, `setup.service.ts` | The setup link |
 | `create-owner-command.ts` | The `create-owner` command (`src/create-owner.ts` starts it) |
 | `invites.ts`, `staff-rules.ts` | Invites and setup links; username, name and email rules |

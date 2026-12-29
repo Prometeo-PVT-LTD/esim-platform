@@ -7,6 +7,7 @@ import { HealthModule } from "./health/health.module.js";
 import { AuthModule } from "./modules/auth/auth.module.js";
 import { PermissionsModule } from "./modules/permissions/permissions.module.js";
 import { AuditModule } from "./modules/audit/audit.module.js";
+import { AuditHttpModule } from "./modules/audit/audit-http.module.js";
 import { TenantsModule } from "./modules/tenants/tenants.module.js";
 import { PlansModule } from "./modules/plans/plans.module.js";
 import { ProvisioningModule } from "./modules/provisioning/provisioning.module.js";
@@ -29,6 +30,7 @@ export class ApiModule {
         AuthModule,
         PermissionsModule,
         AuditModule,
+        AuditHttpModule,
         TenantsModule,
         PlansModule,
         ProvisioningModule,

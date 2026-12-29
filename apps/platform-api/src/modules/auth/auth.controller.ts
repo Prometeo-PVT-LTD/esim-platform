@@ -9,7 +9,6 @@ import {
   Req,
   Res,
   UnauthorizedException,
-  UseGuards,
 } from "@nestjs/common";
 import { ApiBody, ApiCookieAuth, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
 import type { z } from "zod";
@@ -30,6 +29,7 @@ import {
   signedInResponseSchema,
   signInBodySchema,
   signInCodeBodySchema,
+  stepUpBodySchema,
 } from "./auth.schemas.js";
 import {
   ACCESS_COOKIE,
@@ -41,12 +41,11 @@ import {
 } from "./cookies.js";
 import { type IssuedSession, SessionService } from "./session.service.js";
 import { SignInService } from "./sign-in.service.js";
-import {
-  CurrentStaff,
-  NOT_SIGNED_IN,
-  StaffAuthGuard,
-  type StaffPrincipal,
-} from "./staff-auth.guard.js";
+import { StepUpService } from "./step-up.service.js";
+import { standardErrorSchema } from "../../core/http/error-body.js";
+import { mfaVerifiedUntil } from "../permissions/authorize.js";
+import { Public, SignedIn } from "../permissions/access.decorators.js";
+import { CurrentStaff, NOT_SIGNED_IN, type StaffPrincipal } from "./current-staff.js";
 
 const FAILED = {
   description: 'Any failure: always the same body, {"message":"Sign-in failed"}',
@@ -78,6 +77,7 @@ export class AuthController {
 
   constructor(
     private readonly signIn: SignInService,
+    private readonly stepUp: StepUpService,
     private readonly sessions: SessionService,
     private readonly tokens: AccessTokens,
     private readonly clientIp: ClientIpResolver,
@@ -89,6 +89,7 @@ export class AuthController {
   }
 
   @Post("sign-in")
+  @Public()
   @HttpCode(200)
   @ApiOperation({
     summary: "Step 1: username and password",
@@ -114,6 +115,7 @@ export class AuthController {
   }
 
   @Post("sign-in/code")
+  @Public()
   @HttpCode(200)
   @ApiOperation({
     summary: "Step 2: the 2FA code",
@@ -142,6 +144,7 @@ export class AuthController {
   }
 
   @Post("refresh")
+  @Public()
   @HttpCode(204)
   @ApiCookieAuth(REFRESH_COOKIE)
   @ApiOperation({
@@ -163,6 +166,7 @@ export class AuthController {
   }
 
   @Post("sign-out")
+  @Public()
   @HttpCode(204)
   @ApiCookieAuth(REFRESH_COOKIE)
   @ApiOperation({
@@ -187,19 +191,47 @@ export class AuthController {
   }
 
   @Get("me")
-  @UseGuards(StaffAuthGuard)
-  @ApiCookieAuth(ACCESS_COOKIE)
+  @SignedIn()
   @ApiOperation({
     summary: "The signed-in staff member",
     description:
-      "With the permission codes of their role, so the admin app can hide what they cannot do. The API still checks every action itself.",
+      "With the permission codes of their role, so the admin app can hide what they cannot do and ask for a 2FA code (POST /auth/mfa) before an action whose permission has requiresMfa. mfaVerifiedUntil: until when the last confirmed code counts, or null. The API still checks every action itself.",
   })
   @ApiResponse({ status: 200, schema: openApi(profileResponseSchema) })
-  @ApiResponse(NOT_SIGNED_IN_RESPONSE)
   async me(@CurrentStaff() staff: StaffPrincipal) {
     const profile = await findProfile(this.prisma, staff.userId);
     if (!profile) throw new UnauthorizedException({ message: NOT_SIGNED_IN });
-    return profile;
+    const until = mfaVerifiedUntil(staff.mfaVerifiedAt, this.clock.now());
+    return { ...profile, mfaVerifiedUntil: until?.toISOString() ?? null };
+  }
+
+  @Post("mfa")
+  @HttpCode(204)
+  @SignedIn()
+  @ApiOperation({
+    summary: "Confirm a 2FA code before an action marked MFA",
+    description:
+      "For the actions that answer 403 mfa_required. A correct code lets this session do them for 5 minutes. Each code works once. Wrong codes count toward the account lock (5, which also ends the session) and the per-address limit (20 in 15 minutes). /auth/me shows which permissions need it and until when the last code counts.",
+  })
+  @ApiBody({ schema: openApi(stepUpBodySchema) })
+  @ApiResponse({ status: 204, description: "Confirmed for 5 minutes" })
+  @ApiResponse({
+    status: 400,
+    description: 'The code is not correct (or already used): {"error":{"code":"wrong_code"}}',
+    schema: openApi(standardErrorSchema),
+  })
+  @ApiResponse({
+    status: 429,
+    description:
+      'Too many failed attempts from this address: {"error":{"code":"too_many_attempts"}}',
+    schema: openApi(standardErrorSchema),
+  })
+  async confirmMfa(
+    @CurrentStaff() staff: StaffPrincipal,
+    @Body(new ZodBodyPipe(stepUpBodySchema)) body: z.infer<typeof stepUpBodySchema>,
+    @Req() req: IncomingMessage,
+  ): Promise<void> {
+    await this.stepUp.confirm(staff, body.code, requestContextOf(req, this.clientIp));
   }
 
   #setCookies(res: ServerResponse, session: IssuedSession): void {

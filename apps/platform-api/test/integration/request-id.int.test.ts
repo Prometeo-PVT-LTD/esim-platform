@@ -7,6 +7,7 @@ import { RequestId, setupRequestId } from "../../src/core/request-id.js";
 import { loadSettings } from "../../src/core/startup.js";
 import { AuditModule } from "../../src/modules/audit/audit.module.js";
 import { AuditWriter } from "../../src/modules/audit/audit-writer.js";
+import { Public } from "../../src/modules/permissions/access.decorators.js";
 import { TempSecretFolder, TEST_VALUES, testSecretValues } from "../test-settings.js";
 import { createTestDatabase, type TestDatabase } from "./test-database.js";
 
@@ -16,6 +17,7 @@ class TestOnlyController {
   constructor(private readonly audit: AuditWriter) {}
 
   @Post("event")
+  @Public()
   async write(@RequestId() requestId: string) {
     const { id } = await this.audit.appendAlone({
       actor: { type: "system" },

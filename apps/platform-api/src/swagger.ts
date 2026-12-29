@@ -23,5 +23,8 @@ export function setupSwagger(app: INestApplication): void {
     })
     .build();
 
-  SwaggerModule.setup("docs", app, () => SwaggerModule.createDocument(app, config));
+  // showExtensions: each route shows x-access, or x-permission and x-requires-mfa.
+  SwaggerModule.setup("docs", app, () => SwaggerModule.createDocument(app, config), {
+    swaggerOptions: { showExtensions: true },
+  });
 }

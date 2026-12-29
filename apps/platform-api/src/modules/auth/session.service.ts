@@ -182,18 +182,34 @@ export class SessionService {
 
   /**
    * The check on every signed-in request, in one small database read: the session belongs
-   * to this user, is not revoked, its 12 hours are not up, and the user is active.
+   * to this user, is not revoked, its 12 hours are not up, and the user is active. Returns
+   * the user's role, its permission codes as they are now and when the session last
+   * confirmed a 2FA code; or null.
    */
-  async isActive(sessionId: string, userId: string): Promise<boolean> {
-    const rows = await this.prisma.$queryRaw<{ ok: boolean }[]>`
-      SELECT true AS ok
+  async findActiveStaff(sessionId: string, userId: string): Promise<ActiveStaff | null> {
+    const rows = await this.prisma.$queryRaw<ActiveStaff[]>`
+      SELECT r."code" AS role,
+             s."mfa_verified_at" AS "mfaVerifiedAt",
+             COALESCE(array_agg(p."code") FILTER (WHERE p."code" IS NOT NULL), '{}') AS permissions
       FROM "platform_session" s
       JOIN "platform_user" u ON u."id" = s."platform_user_id"
+      JOIN "platform_role" r ON r."id" = u."role_id"
+      LEFT JOIN "platform_role_permission" rp ON rp."role_id" = r."id"
+      LEFT JOIN "platform_permission" p ON p."id" = rp."permission_id"
       WHERE s."id" = ${sessionId}::uuid
         AND s."platform_user_id" = ${userId}::uuid
         AND s."revoked_at" IS NULL
         AND s."expires_at" > ${this.clock.now()}::timestamptz
-        AND u."status" = 'active'`;
-    return rows.length === 1;
+        AND u."status" = 'active'
+      GROUP BY r."code", s."mfa_verified_at"`;
+    return rows.length === 1 ? rows[0]! : null;
   }
+}
+
+/** A signed-in staff member's role and its permission codes, read on every request. */
+export interface ActiveStaff {
+  readonly role: string;
+  readonly permissions: readonly string[];
+  /** When the session last confirmed a 2FA code with POST /auth/mfa; null if never. */
+  readonly mfaVerifiedAt: Date | null;
 }
