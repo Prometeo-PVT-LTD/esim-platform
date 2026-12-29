@@ -64,7 +64,7 @@ describe("the audit row of a request", () => {
   ])("with %s stores the id returned in the response", async (_case, headers, expected) => {
     const response = await fetch(`${url}/test-only/event`, {
       method: "POST",
-      headers: headers as Record<string, string>,
+      headers: { ...(headers as Record<string, string>), Origin: "http://localhost:3100" },
     });
     expect(response.status).toBe(201);
     const returned = response.headers.get("x-request-id");

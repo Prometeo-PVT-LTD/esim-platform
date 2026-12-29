@@ -11,6 +11,12 @@ x-platform-environment:
   &platform-environment # development: an empty ADMIN_ALLOWED_IPS is allowed (the office IP check is off)
   APP_ENV: development
   ADMIN_ALLOWED_IPS: ""
+  # The admin app's address in the browser: the Origin check and setup links use it.
+  ADMIN_APP_ORIGIN: http://localhost:3100
+  # The admin app's fixed address on the network below. Only its X-Forwarded-For header is
+  # trusted; requests from anywhere else (for example curl on this machine) use their own
+  # address.
+  TRUSTED_PROXIES: 10.213.0.10
   DATABASE_URL_FILE: /run/secrets/database_url
   STAFF_JWT_SIGNING_KEY_FILE: /run/secrets/staff_jwt_signing_key
   SUPPORT_TOKEN_SIGNING_KEY_FILE: /run/secrets/support_token_signing_key
@@ -73,8 +79,14 @@ services:
       dockerfile: infra/platform-admin.Containerfile
     environment:
       PLATFORM_API_URL: http://platform-api:5000
+      # No proxy in front of the admin app locally: the browser's connection is the client.
+      ADMIN_TRUSTED_PROXIES: ""
     ports:
       - "127.0.0.1:3100:3100"
+    networks:
+      default:
+        # Fixed, so platform-api can trust exactly this address (TRUSTED_PROXIES above).
+        ipv4_address: 10.213.0.10
     depends_on:
       - platform-api
 
@@ -92,3 +104,10 @@ secrets:
 
 volumes:
   platform-db:
+
+# A fixed subnet, so the admin app's address above never changes.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.213.0.0/24

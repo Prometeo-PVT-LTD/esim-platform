@@ -14,6 +14,8 @@ ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3100
 WORKDIR /app
 COPY --from=build /repo/apps/platform-admin/.next/standalone ./
 COPY --from=build /repo/apps/platform-admin/.next/static ./apps/platform-admin/.next/static
+# Sets the real client address on every request, then starts the generated server.js.
+COPY --from=build /repo/apps/platform-admin/server.mjs /repo/apps/platform-admin/client-address.mjs ./apps/platform-admin/
 USER node
 EXPOSE 3100
-CMD ["node", "apps/platform-admin/server.js"]
+CMD ["node", "apps/platform-admin/server.mjs"]

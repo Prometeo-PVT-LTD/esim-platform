@@ -78,7 +78,7 @@ describe("every platform-api route", () => {
   const badJson = {
     method: "POST",
     body: "{wrong",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Origin: "http://localhost:3100" },
   };
 
   it.each<[string, number, RequestInit]>([

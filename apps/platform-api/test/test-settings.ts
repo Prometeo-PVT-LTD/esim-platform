@@ -6,7 +6,10 @@ import type { PlatformSecretFileName } from "../src/core/secrets/secret-store.js
 import { loadSettings, type Settings } from "../src/core/startup.js";
 
 /** Plain settings for tests: development, so no IP list is needed. */
-export const TEST_VALUES = { APP_ENV: "development" } as const;
+export const TEST_VALUES = {
+  APP_ENV: "development",
+  ADMIN_APP_ORIGIN: "http://localhost:3100",
+} as const;
 
 /** A new Ed25519 private key in PEM format, made for the test and never stored. */
 export function newEd25519Pem(): string {
