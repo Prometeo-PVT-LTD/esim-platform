@@ -137,8 +137,12 @@ describe("verifyAuditChain", () => {
 
   it("finds a row that was added without the writer", async () => {
     const { rows: added } = await client.query<{ id: string }>(
-      `INSERT INTO platform_audit_event (action, hash) VALUES ('test.event', 'x')
+      // The time is set just after the last row, not left to the database's clock: the
+      // writer stamps rows with the app's clock, and the two can differ by milliseconds.
+      `INSERT INTO platform_audit_event (action, hash, created_at)
+       VALUES ('test.event', 'x', $1::timestamptz + interval '1 millisecond')
        RETURNING id::text`,
+      [rows[4]!.created_at],
     );
     expect(await verifyAuditChain(prisma)).toEqual({
       ok: false,
