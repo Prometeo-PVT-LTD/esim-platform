@@ -19,6 +19,16 @@ Shared building blocks every module uses. Built so far:
   process with one message listing every problem by variable name.
 - `database/`: the Prisma client (`PrismaService`). Its URL comes from the SecretStore
   (`DATABASE_URL`); it connects on the first query.
+- `queue/`: the job queue (pg-boss, in the `pgboss` schema of the platform database).
+  `QueueSender.send(tx, queue, message)` saves a message in the caller's transaction, so it
+  is sent together with the change or not at all. A message holds ids only, never a secret.
+  The worker connects at startup and creates the queue's tables; it stops if it cannot. The
+  API only sends: it connects on its first message, and fails with a clear error if the
+  worker has never run on this database. To add a queue, add it to `queues.ts`.
+  `QueueWorker.work` handles messages and `QueueWorker.schedule` sends them at set times, in
+  the worker only. pg-boss saves what a handler
+  throws, so it is only ever given a code, never the error itself.
+- `error-code.ts`: a short, safe name for an unknown error, whose message may hold secrets.
 - `request-id.ts`: gives every request an id. A valid `X-Request-Id` (1 to 200 visible
   ASCII characters) is kept, otherwise a new UUID is made. The id is returned in the same
   response header. Controllers get it with the `@RequestId()` parameter and pass it on to

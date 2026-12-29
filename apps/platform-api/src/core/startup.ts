@@ -13,6 +13,8 @@ export interface Settings {
 export interface WorkerSettings extends Settings {
   /** Null when none of the deploy settings are set. */
   readonly deploy: DeployConfig | null;
+  /** No leftover secret is deleted while this is true: unless SECRET_CLEANUP_PAUSED is "false". */
+  readonly secretCleanupPaused: boolean;
 }
 
 /** Thrown when settings or secrets are wrong. Lists every problem; never includes values. */
@@ -66,8 +68,14 @@ export function loadWorkerSettings(env: NodeJS.ProcessEnv): WorkerSettings {
     messages.push(error.message);
   }
 
+  // Only "false" turns the clean-up on, so forgetting the setting can never delete a secret.
+  const paused = env.SECRET_CLEANUP_PAUSED || "true";
+  if (paused !== "true" && paused !== "false") {
+    messages.push("SECRET_CLEANUP_PAUSED: must be true or false");
+  }
+
   if (!settings || messages.length > 0) throw new StartupSettingsError(messages.join("\n"));
-  return { ...settings, deploy };
+  return { ...settings, deploy, secretCleanupPaused: paused !== "false" };
 }
 
 /**

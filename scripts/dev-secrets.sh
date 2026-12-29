@@ -128,8 +128,9 @@ encryption_key "$DIR/encryption_key"
 # when its volume is empty, so a new password file also needs a new volume and a new URL file.
 password "$DIR/tenant_db_superuser_password"
 password "$DIR/tenant_db_provisioner_password"
-# Read by the worker on this machine.
+# Read by the worker: on this machine, and inside its container.
 tenant_admin_url "$DIR/tenant_db_admin_url.local" "$DIR/tenant_db_provisioner_password" 127.0.0.1:5435
+tenant_admin_url "$DIR/tenant_db_admin_url" "$DIR/tenant_db_provisioner_password" tenant-postgres:5432
 
 if [ "$problems" -ne 0 ]; then
   echo "Some files were not created. Fix the messages above and run the script again." >&2

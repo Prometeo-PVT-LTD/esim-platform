@@ -1,4 +1,5 @@
 import { PrismaService } from "../../core/database/prisma.service.js";
+import { errorCode } from "../../core/error-code.js";
 import { readSecretFile } from "../../core/secrets/file-secret-store.js";
 import { verifyAuditChain } from "./audit-chain.js";
 
@@ -56,11 +57,4 @@ export async function auditVerify(
   } finally {
     await prisma?.$disconnect().catch(() => undefined);
   }
-}
-
-/** A short code such as ECONNREFUSED or P2010, or the error's class name. */
-function errorCode(error: unknown): string {
-  const code = (error as { code?: unknown } | null)?.code;
-  if (typeof code === "string" && /^\w{1,40}$/.test(code)) return code;
-  return error instanceof Error ? error.name : "unknown";
 }

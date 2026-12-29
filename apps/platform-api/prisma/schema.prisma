@@ -351,22 +351,25 @@ model YesimConnection {
 
 /// P8. A provisioning workflow, run as ordered steps (P13).
 model ProvisioningJob {
-  id            String                @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  tenantId      String                @map("tenant_id") @db.Uuid
-  type          ProvisioningJobType
-  status        ProvisioningJobStatus @default(queued)
+  id                String                @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  tenantId          String                @map("tenant_id") @db.Uuid
+  type              ProvisioningJobType
+  status            ProvisioningJobStatus @default(queued)
   /// step_key of the step running or stopped.
-  currentStep   String?               @map("current_step")
-  requestedById String                @map("requested_by") @db.Uuid
-  startedAt     DateTime?             @map("started_at") @db.Timestamptz(6)
-  finishedAt    DateTime?             @map("finished_at") @db.Timestamptz(6)
-  log           String?
-  createdAt     DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  currentStep       String?               @map("current_step")
+  requestedById     String                @map("requested_by") @db.Uuid
+  startedAt         DateTime?             @map("started_at") @db.Timestamptz(6)
+  finishedAt        DateTime?             @map("finished_at") @db.Timestamptz(6)
+  /// When a staff member asked to cancel the job. Null = nobody asked.
+  cancelRequestedAt DateTime?             @map("cancel_requested_at") @db.Timestamptz(6)
+  log               String?
+  createdAt         DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
 
   tenant      Tenant                @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   requestedBy PlatformUser          @relation("ProvisioningJobRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
   steps       ProvisioningJobStep[]
 
+  @@unique([tenantId], map: "provisioning_job_one_active_key", where: raw("(status = ANY (ARRAY['queued'::provisioning_job_status, 'running'::provisioning_job_status, 'waiting_manual'::provisioning_job_status]))"))
   @@index([tenantId, status])
   @@index([requestedById])
   @@map("provisioning_job")

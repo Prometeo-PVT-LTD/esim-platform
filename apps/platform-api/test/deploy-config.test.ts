@@ -1,6 +1,6 @@
 import { inspect } from "node:util";
 import { Test } from "@nestjs/testing";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiModule } from "../src/api.module.js";
 import {
   DEPLOY_CONFIG,
@@ -11,6 +11,7 @@ import {
 import { loadSettings, loadWorkerSettings, StartupSettingsError } from "../src/core/startup.js";
 import { DEPLOY_ADAPTER } from "../src/modules/deploy/deploy-adapter.js";
 import { PodmanClient } from "../src/modules/deploy/podman/podman-client.js";
+import { MaintenanceModule } from "../src/modules/maintenance/maintenance.module.js";
 import { TENANT_SECRETS } from "../src/modules/secrets/podman-secret-store.js";
 import { WorkerModule } from "../src/worker.module.js";
 import { TempSecretFolder, TEST_VALUES } from "./test-settings.js";
@@ -161,6 +162,36 @@ describe("worker and API settings", () => {
         loadWorkerSettings({ ...shared, ...deploy, ADMIN_APP_ORIGIN: undefined }),
       ).toThrow(/ADMIN_APP_ORIGIN: set the admin app's address/);
     }
+  });
+
+  it("pauses the clean-up of secrets unless the setting is exactly false", () => {
+    const env = { ...TEST_VALUES, ...folder.writeAll() };
+    const load = (value?: string) => loadWorkerSettings({ ...env, SECRET_CLEANUP_PAUSED: value });
+    for (const value of [undefined, "", "true"]) {
+      expect(load(value).secretCleanupPaused).toBe(true);
+    }
+    expect(load("false").secretCleanupPaused).toBe(false);
+    for (const value of ["fasle", "FALSE", "False", " false", "no", "0", "TRUE"]) {
+      expect(() => load(value)).toThrow("SECRET_CLEANUP_PAUSED: must be true or false");
+    }
+  });
+
+  it("turns the clean-up of secrets on only with deploy settings and when not paused", () => {
+    const forRoot = vi.spyOn(MaintenanceModule, "forRoot");
+    const env = { ...TEST_VALUES, ...folder.writeAll() };
+    const byDefault = loadWorkerSettings({ ...env, ...valid });
+    const settings = loadWorkerSettings({ ...env, ...valid, SECRET_CLEANUP_PAUSED: "false" });
+    for (const [given, secretCleanup] of [
+      [settings, true],
+      [byDefault, false],
+      [{ ...settings, secretCleanupPaused: true }, false],
+      [{ ...settings, deploy: null }, false],
+      [{ ...settings, secretCleanupPaused: undefined }, false],
+    ] as const) {
+      WorkerModule.forRoot(given);
+      expect(forRoot).toHaveBeenLastCalledWith({ secretCleanup });
+    }
+    forRoot.mockRestore();
   });
 
   it("stops the worker, but not the API, when only some are set", () => {

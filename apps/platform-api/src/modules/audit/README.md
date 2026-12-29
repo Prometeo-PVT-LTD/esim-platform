@@ -55,8 +55,8 @@ each at least 1 ms after the one before, so the order of `created_at` is the ord
 chain. Changing the format would break every hash already stored.
 
 `verifyAuditChain(prisma)` walks the chain and returns the latest hash or the first broken
-row. The command `node dist/audit-verify.js` runs it (see the root README). The daily job
-that will call the same function comes with the job queue (P0-A08).
+row. The command `node dist/audit-verify.js` runs it (see the root README). The worker
+runs the same function once a day (`src/modules/maintenance`).
 
 It cannot see that the newest rows were removed, or that the whole chain was calculated
 again. Only a copy of the latest hash kept outside the database shows that. Where to keep

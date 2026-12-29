@@ -52,7 +52,7 @@ missing ones.
 
 ## Left for later tasks
 
-The first three are decided but not built. The full rules are in Development Reference 5.2.
+The first two are decided but not built. The full rules are in Development Reference 5.2.
 
 - **New-tenant form (P0-A09):** `platform-api` sends the Yesim token and SFTP login straight
   to the worker over a private Unix socket that only those two share, with its own key
@@ -60,13 +60,15 @@ The first three are decided but not built. The full rules are in Development Ref
   the worker confirms, and it carries the names of secrets, never their values.
 - **Pushing limits to a tenant (P0-A06):** runs as a worker job, because only the worker can
   read the tenant's service key.
-- **Leftover secrets (P0-A08):** a worker job deletes secrets from the form that are older
-  than 24 hours and whose tenant id has no tenant row. It skips any slug that has
-  containers. Podman 4.9.3 leaves the labels out when it lists secrets, so the job must read
-  each secret by name to see them.
-- **Calling tenants (P0-A08):** the worker must join `TENANT_NETWORK`, and compose must give
-  it the Podman socket. The API loads the provisioning module too, so that module must not
-  import this one there.
+- **Restoring a backup:** the restore script must stop the worker, restore, and start the worker
+  with `SECRET_CLEANUP_PAUSED=true` until someone confirms that the list of tenants is complete.
+- **A record of each started form (P0-A09):** save one in the database before its secrets are
+  stored, and let the clean-up delete only secrets that have one. Secrets that a restored
+  backup does not know about are then kept.
+- **The worker on a server:** it needs Podman's socket and must join `TENANT_NETWORK`, as in
+  `infra/compose.yaml`. The two extra settings there (`label=disable` and `keep-id`) are for
+  local use only, so a server needs its own way to give the worker the socket. Give it 60
+  seconds to stop.
 - **Order of the steps (P0-A09):** run the migrate command before `start`. The tenant app
   stops at startup while a migration is missing, so starting first always fails.
 - **After a server restart:** the containers have the restart policy `always`, but Podman

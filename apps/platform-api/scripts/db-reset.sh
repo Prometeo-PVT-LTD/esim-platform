@@ -38,5 +38,6 @@ case "$(head -n 1 "$URL_FILE")" in
     ;;
 esac
 
+echo "Tenant secrets in Podman are kept: the worker never deletes one older than the database."
 echo "Resetting the local platform database on port 5433..."
 DATABASE_URL_FILE="$URL_FILE" pnpm exec prisma migrate reset

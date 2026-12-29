@@ -1,6 +1,7 @@
 import { type DynamicModule, Module } from "@nestjs/common";
 import { ConfigModule } from "./core/config/config.module.js";
 import { DatabaseModule } from "./core/database/database.module.js";
+import { QueueModule } from "./core/queue/queue.module.js";
 import { SecretStoreModule } from "./core/secrets/secret-store.module.js";
 import type { Settings } from "./core/startup.js";
 import { HealthModule } from "./health/health.module.js";
@@ -25,6 +26,7 @@ export class ApiModule {
         ConfigModule.forRoot(settings.config),
         SecretStoreModule.forRoot(settings.secrets),
         DatabaseModule,
+        QueueModule.forSender(),
         HealthModule,
         AuthModule,
         PermissionsModule,
