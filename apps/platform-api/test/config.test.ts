@@ -6,7 +6,13 @@ import { ConfigError, DEFAULT_PORT, loadConfig } from "../src/core/config/config
 import { loadLocalEnvFile } from "../src/core/config/local-env.js";
 import { loadSettings, StartupSettingsError } from "../src/core/startup.js";
 
-const PRODUCTION = { APP_ENV: "production", ADMIN_ALLOWED_IPS: "203.0.113.10" };
+const ORIGIN = "https://admin.example.com";
+const PRODUCTION = {
+  APP_ENV: "production",
+  ADMIN_ALLOWED_IPS: "203.0.113.10",
+  ADMIN_APP_ORIGIN: ORIGIN,
+};
+const DEVELOPMENT = { APP_ENV: "development", ADMIN_APP_ORIGIN: "http://localhost:3100" };
 
 function problemsFor(env: NodeJS.ProcessEnv): readonly string[] {
   try {
@@ -25,33 +31,38 @@ describe("loadConfig", () => {
       APP_ENV: "production",
       PORT: 5050,
       ADMIN_ALLOWED_IPS: ["203.0.113.10"],
+      ADMIN_APP_ORIGIN: ORIGIN,
+      TRUSTED_PROXIES: [],
     });
     expect(Object.isFrozen(config)).toBe(true);
     expect(Object.isFrozen(config.ADMIN_ALLOWED_IPS)).toBe(true);
+    expect(Object.isFrozen(config.TRUSTED_PROXIES)).toBe(true);
   });
 
   it("ignores variables it does not know", () => {
     expect(Object.keys(loadConfig({ ...PRODUCTION, SOMETHING_ELSE: "x" })).sort()).toEqual([
       "ADMIN_ALLOWED_IPS",
+      "ADMIN_APP_ORIGIN",
       "APP_ENV",
       "PORT",
+      "TRUSTED_PROXIES",
     ]);
   });
 
   describe("APP_ENV", () => {
     it("is production when unset or blank, so the safety checks apply", () => {
-      expect(loadConfig({ ADMIN_ALLOWED_IPS: "203.0.113.10" }).APP_ENV).toBe("production");
-      expect(loadConfig({ APP_ENV: " ", ADMIN_ALLOWED_IPS: "203.0.113.10" }).APP_ENV).toBe(
-        "production",
-      );
+      const withoutAppEnv: NodeJS.ProcessEnv = { ...PRODUCTION };
+      delete withoutAppEnv.APP_ENV;
+      expect(loadConfig(withoutAppEnv).APP_ENV).toBe("production");
+      expect(loadConfig({ ...PRODUCTION, APP_ENV: " " }).APP_ENV).toBe("production");
     });
 
     it("accepts development", () => {
-      expect(loadConfig({ APP_ENV: "development" }).APP_ENV).toBe("development");
+      expect(loadConfig(DEVELOPMENT).APP_ENV).toBe("development");
     });
 
     it("rejects any other value, and then still applies the production checks", () => {
-      expect(problemsFor({ APP_ENV: "prod" })).toEqual([
+      expect(problemsFor({ APP_ENV: "prod", ADMIN_APP_ORIGIN: ORIGIN })).toEqual([
         "APP_ENV: must be production or development",
         expect.stringMatching(/^ADMIN_ALLOWED_IPS: list at least one/),
       ]);
@@ -107,17 +118,72 @@ describe("loadConfig", () => {
 
     it("must not be empty in production", () => {
       for (const value of [undefined, "", "  "]) {
-        expect(problemsFor({ APP_ENV: "production", ADMIN_ALLOWED_IPS: value })).toEqual([
+        expect(problemsFor({ ...PRODUCTION, ADMIN_ALLOWED_IPS: value })).toEqual([
           "ADMIN_ALLOWED_IPS: list at least one IP address or CIDR range (it may be empty only when APP_ENV is development)",
         ]);
       }
     });
 
     it("may be empty in development, which turns the check off", () => {
-      expect(loadConfig({ APP_ENV: "development" }).ADMIN_ALLOWED_IPS).toEqual([]);
+      expect(loadConfig(DEVELOPMENT).ADMIN_ALLOWED_IPS).toEqual([]);
+      expect(loadConfig({ ...DEVELOPMENT, ADMIN_ALLOWED_IPS: "" }).ADMIN_ALLOWED_IPS).toEqual([]);
+    });
+  });
+
+  describe("ADMIN_APP_ORIGIN", () => {
+    it("is required, with no default", () => {
+      for (const value of [undefined, "", "  "]) {
+        expect(problemsFor({ ...PRODUCTION, ADMIN_APP_ORIGIN: value })).toEqual([
+          "ADMIN_APP_ORIGIN: set the admin app's address, e.g. https://admin.example.com",
+        ]);
+      }
+    });
+
+    it("accepts an https address, and http in development", () => {
       expect(
-        loadConfig({ APP_ENV: "development", ADMIN_ALLOWED_IPS: "" }).ADMIN_ALLOWED_IPS,
-      ).toEqual([]);
+        loadConfig({ ...PRODUCTION, ADMIN_APP_ORIGIN: "https://admin.example.com:8443" }),
+      ).toMatchObject({ ADMIN_APP_ORIGIN: "https://admin.example.com:8443" });
+      expect(loadConfig(DEVELOPMENT).ADMIN_APP_ORIGIN).toBe("http://localhost:3100");
+    });
+
+    it.each([
+      "admin.example.com",
+      "https://admin.example.com/",
+      "https://admin.example.com/setup",
+      "https://admin.example.com?x=1",
+      "ftp://admin.example.com",
+      "https://user@admin.example.com",
+      "HTTPS://ADMIN.EXAMPLE.COM",
+    ])("rejects %j, without repeating it", (value) => {
+      expect(problemsFor({ ...PRODUCTION, ADMIN_APP_ORIGIN: value })).toEqual([
+        "ADMIN_APP_ORIGIN: must be an address like https://admin.example.com (no path or trailing slash)",
+      ]);
+    });
+
+    it("must be https in production", () => {
+      expect(problemsFor({ ...PRODUCTION, ADMIN_APP_ORIGIN: "http://admin.example.com" })).toEqual([
+        "ADMIN_APP_ORIGIN: must start with https:// in production",
+      ]);
+    });
+  });
+
+  describe("TRUSTED_PROXIES", () => {
+    it("is empty by default: X-Forwarded-For is never trusted", () => {
+      expect(loadConfig(PRODUCTION).TRUSTED_PROXIES).toEqual([]);
+      expect(loadConfig({ ...PRODUCTION, TRUSTED_PROXIES: " " }).TRUSTED_PROXIES).toEqual([]);
+    });
+
+    it("accepts addresses and CIDR ranges", () => {
+      expect(
+        loadConfig({ ...PRODUCTION, TRUSTED_PROXIES: "10.89.50.10, 10.89.0.0/16,fd00::1" })
+          .TRUSTED_PROXIES,
+      ).toEqual(["10.89.50.10", "10.89.0.0/16", "fd00::1"]);
+    });
+
+    it("names each bad entry by position", () => {
+      expect(problemsFor({ ...PRODUCTION, TRUSTED_PROXIES: "10.89.50.10,proxy" })).toEqual([
+        "TRUSTED_PROXIES: entry 2 is not an IP address or CIDR range",
+      ]);
     });
   });
 

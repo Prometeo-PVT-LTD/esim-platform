@@ -120,6 +120,10 @@ If a file in `.secrets/` is missing, Podman stops with an error such as
 
 Stop `pnpm dev` first, because both use the same ports.
 
+The compose network has a fixed address range (the API trusts only the admin container's
+address). If you started the containers before that was added, run `down` once, then
+`up` again, so the network is created anew. `down` without `-v` keeps the database.
+
 Check that it works:
 
 ```bash
@@ -164,6 +168,19 @@ pnpm migrate:check      # fail if the migrations and schema.prisma differ
 `db:reset` only runs against `127.0.0.1` or `localhost` on port 5433, so it can never wipe a database on a server, and Prisma asks for confirmation before it wipes anything. It refuses to run while a plain `DATABASE_URL` is set. The integration tests create and drop their own database and never touch the local data.
 
 To change the schema: edit `schema.prisma`, then run `pnpm exec prisma migrate dev --name <short-name>` to create a new migration. Never edit a migration that has already been merged.
+
+## First owner
+
+Platform staff sign in with a password and a 2FA code. To create the first owner, run this
+in the API container; it prints a setup link (valid once, for 24 hours) to open in the
+admin app:
+
+```bash
+podman exec esim-platform_platform-api_1 node dist/create-owner.js --email owner@example.com --username owner --name "Owner Name"
+```
+
+If the owner never finished setting up, `--renew-link` prints a new link. How sign-in,
+sessions and the client IP work is in `apps/platform-api/src/modules/auth/README.md`.
 
 ## Audit log
 

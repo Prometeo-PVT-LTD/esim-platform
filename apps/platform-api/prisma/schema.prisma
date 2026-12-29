@@ -424,6 +424,9 @@ model PlatformUser {
   name             String
   /// Encrypted, never plain.
   totpSecretEnc    String?            @map("totp_secret_enc")
+  /// The time-step of the last accepted 2FA code; codes from that step or earlier are
+  /// refused, so a code works only once. Null until the first accepted code.
+  totpLastUsedStep BigInt?            @map("totp_last_used_step")
   roleId           String             @map("role_id") @db.Uuid
   status           PlatformUserStatus @default(invited)
   failedLoginCount Int                @default(0) @map("failed_login_count")
@@ -528,14 +531,15 @@ model PlatformInvite {
   email       String    @db.Citext
   roleId      String    @map("role_id") @db.Uuid
   tokenHash   String    @unique @map("token_hash")
-  invitedById String    @map("invited_by") @db.Uuid
+  /// Null = created by the create-owner command.
+  invitedById String?   @map("invited_by") @db.Uuid
   expiresAt   DateTime  @map("expires_at") @db.Timestamptz(6)
   acceptedAt  DateTime? @map("accepted_at") @db.Timestamptz(6)
   revokedAt   DateTime? @map("revoked_at") @db.Timestamptz(6)
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  role      PlatformRole @relation(fields: [roleId], references: [id], onDelete: Restrict)
-  invitedBy PlatformUser @relation(fields: [invitedById], references: [id], onDelete: Restrict)
+  role      PlatformRole  @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  invitedBy PlatformUser? @relation(fields: [invitedById], references: [id], onDelete: Restrict)
 
   @@index([roleId])
   @@index([invitedById])

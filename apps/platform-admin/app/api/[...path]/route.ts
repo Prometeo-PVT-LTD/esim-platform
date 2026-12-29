@@ -4,16 +4,21 @@
  */
 
 // These belong to one connection, or are set again by fetch, so they are not passed on.
+// Forwarded and X-Real-IP are never passed on: the API reads the client address only from
+// X-Forwarded-For, which server.mjs sets from the connection before this code runs (in the
+// container; `next dev` does not protect it).
 const SKIPPED_REQUEST_HEADERS = [
   "connection",
   "content-length",
   "expect",
+  "forwarded",
   "host",
   "keep-alive",
   "te",
   "trailer",
   "transfer-encoding",
   "upgrade",
+  "x-real-ip",
 ];
 // fetch has already unpacked the body, so its original encoding and length no longer apply.
 const SKIPPED_RESPONSE_HEADERS = [
