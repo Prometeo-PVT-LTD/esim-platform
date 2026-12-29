@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import type { Prisma } from "../../generated/prisma/client.js";
 import { PrismaService } from "../../core/database/prisma.service.js";
+import { requiresMfa } from "../permissions/authorize.js";
 
 /** Failed attempts (password and code together) before the account is locked, and for how long. */
 export const LOCKOUT = { maxFailures: 5, minutes: 15 } as const;
@@ -144,6 +145,35 @@ export class AuthRepository {
     });
     return count === 1;
   }
+
+  /**
+   * A 2FA code confirmed while signed in (POST /auth/mfa): saves its time-step so it cannot
+   * be used again, and stamps the session. Does not reset the failed-attempt count; only a
+   * full sign-in does. Returns false, changing nothing, if the step was already used or the
+   * session or user is no longer active.
+   */
+  async confirmMfa(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    sessionId: string,
+    step: bigint,
+    now: Date,
+  ): Promise<boolean> {
+    const used = await tx.platformUser.updateMany({
+      where: {
+        id: userId,
+        status: "active",
+        OR: [{ totpLastUsedStep: null }, { totpLastUsedStep: { lt: step } }],
+      },
+      data: { totpLastUsedStep: step },
+    });
+    if (used.count !== 1) return false;
+    const stamped = await tx.platformSession.updateMany({
+      where: { id: sessionId, platformUserId: userId, revokedAt: null },
+      data: { mfaVerifiedAt: now },
+    });
+    return stamped.count === 1;
+  }
 }
 
 /** What /auth/me returns. */
@@ -152,8 +182,8 @@ export interface StaffProfile {
   readonly name: string;
   readonly username: string;
   readonly role: string;
-  /** The role's permission codes, sorted. */
-  readonly permissions: string[];
+  /** The role's permission codes, sorted, each with whether its actions need the extra 2FA prompt. */
+  readonly permissions: { readonly code: string; readonly requiresMfa: boolean }[];
 }
 
 /** Reads a staff member's profile and the permission codes of their role. */
@@ -178,6 +208,9 @@ export async function findProfile(
     name: user.name,
     username: user.username,
     role: user.role.code,
-    permissions: user.role.permissions.map((p) => p.permission.code).sort(),
+    permissions: user.role.permissions
+      .map((p) => p.permission.code)
+      .sort()
+      .map((code) => ({ code, requiresMfa: requiresMfa(code) })),
   };
 }

@@ -17,6 +17,8 @@ const listQuerySchema = z.strictObject({
   tenantId: z.uuid().optional(),
   /** The exact action, e.g. "tenant.create". */
   action: z.string().min(1).optional(),
+  /** Actions that start with this, e.g. "tenant." for every tenant action. */
+  actionPrefix: z.string().min(1).optional(),
   requestId: z.string().min(1).optional(),
   /** Events at or after this time. */
   from: z.date().optional(),

@@ -218,8 +218,14 @@ admin app:
 podman exec esim-platform_platform-api_1 node dist/create-owner.js --email owner@example.com --username owner --name "Owner Name"
 ```
 
+Without containers, run `node apps/platform-api/dist/create-owner.js …` from the root of the
+repo while `pnpm dev` is running (it compiles `dist` already). Do not run `pnpm build` at
+the same time: it empties `dist` and stops `pnpm dev`.
+
 If the owner never finished setting up, `--renew-link` prints a new link. How sign-in,
-sessions and the client IP work is in `apps/platform-api/src/modules/auth/README.md`.
+sessions and the client IP work is in `apps/platform-api/src/modules/auth/README.md`; how
+routes are protected (permissions, the extra 2FA prompt, the office IP) is in
+`apps/platform-api/src/modules/permissions/README.md`.
 
 ## Audit log
 
@@ -244,7 +250,9 @@ node apps/platform-api/dist/audit-verify.js
 | 2 | The check could not run | A short reason |
 
 It only reads, needs only `DATABASE_URL_FILE`, and never prints the details of an event.
-How to write events is in `apps/platform-api/src/modules/audit/README.md`.
+Staff can also list, export and check the log over HTTP (`GET /audit`, `GET /audit/export`,
+`POST /audit/verify`), each with its own permission. How to write events, and the
+endpoints, are in `apps/platform-api/src/modules/audit/README.md`.
 
 ## Checks
 

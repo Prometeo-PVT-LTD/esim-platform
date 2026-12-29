@@ -13,6 +13,7 @@ import {
   setupPasswordBodySchema,
   setupPasswordResponseSchema,
 } from "./auth.schemas.js";
+import { Public } from "../permissions/access.decorators.js";
 import { SETUP_MESSAGES, SetupService } from "./setup.service.js";
 
 const ERROR = { schema: openApi(errorResponseSchema) };
@@ -35,6 +36,7 @@ export class SetupController {
   ) {}
 
   @Get(":token")
+  @Public()
   @ApiOperation({
     summary: "Setup link: who it is for and which step is next",
     description: "For a staff member who is still invited. The link works for 24 hours.",
@@ -47,6 +49,7 @@ export class SetupController {
   }
 
   @Post(":token/password")
+  @Public()
   @HttpCode(200)
   @ApiOperation({
     summary: "Setup step 1: set the password (12 to 128 characters)",
@@ -67,6 +70,7 @@ export class SetupController {
   }
 
   @Post(":token/totp")
+  @Public()
   @HttpCode(204)
   @ApiOperation({
     summary: "Setup step 2: confirm the first 2FA code",

@@ -3,6 +3,7 @@ import { CLOCK, systemClock } from "../../core/clock.js";
 import { Encryption } from "../../core/crypto/encryption.js";
 import { ClientIpResolver } from "../../core/http/client-ip.resolver.js";
 import { OriginCheckMiddleware } from "../../core/http/origin-check.middleware.js";
+import { PLATFORM_CONFIG, type PlatformConfig } from "../../core/config/config.js";
 import { SECRET_STORE, type SecretStore } from "../../core/secrets/secret-store.js";
 import { AuditModule } from "../audit/audit.module.js";
 import { AccessTokens } from "./access-token.js";
@@ -10,11 +11,14 @@ import { AuthController } from "./auth.controller.js";
 import { AuthRepository } from "./auth.repository.js";
 import { IpRateLimit } from "./ip-rate-limit.js";
 import { MfaTokenStore } from "./mfa-token-store.js";
+import { IpDeniedMemory, OfficeIpList } from "./office-ip.js";
+import { OfficeIpMiddleware } from "./office-ip.middleware.js";
 import { SessionService } from "./session.service.js";
 import { SetupController } from "./setup.controller.js";
 import { SetupService } from "./setup.service.js";
+import { FailedAttempts } from "./failed-attempts.js";
 import { SignInService } from "./sign-in.service.js";
-import { StaffAuthGuard } from "./staff-auth.guard.js";
+import { StepUpService } from "./step-up.service.js";
 
 /** Staff sign-in (see README.md). */
 @Module({
@@ -35,19 +39,32 @@ import { StaffAuthGuard } from "./staff-auth.guard.js";
         new AccessTokens(await secrets.get("STAFF_JWT_SIGNING_KEY")),
     },
     ClientIpResolver,
+    {
+      provide: OfficeIpList,
+      inject: [PLATFORM_CONFIG],
+      useFactory: (config: PlatformConfig) => new OfficeIpList(config),
+    },
+    { provide: IpDeniedMemory, useFactory: () => new IpDeniedMemory() },
+    OfficeIpMiddleware,
     AuthRepository,
     MfaTokenStore,
     IpRateLimit,
     SessionService,
+    FailedAttempts,
     SignInService,
+    StepUpService,
     SetupService,
-    StaffAuthGuard,
   ],
-  exports: [StaffAuthGuard, SessionService, AccessTokens, CLOCK],
+  exports: [SessionService, AccessTokens, CLOCK],
 })
 export class AuthModule implements NestModule {
-  /** The Origin check covers every route of the API, not only /auth. */
+  /**
+   * On every path of the API, not only /auth, in this order: the office IP check (except
+   * GET /health), then the Origin check.
+   */
   configure(consumer: MiddlewareConsumer): void {
-    consumer.apply(OriginCheckMiddleware).forRoutes({ path: "*path", method: RequestMethod.ALL });
+    consumer
+      .apply(OfficeIpMiddleware, OriginCheckMiddleware)
+      .forRoutes({ path: "*path", method: RequestMethod.ALL });
   }
 }
