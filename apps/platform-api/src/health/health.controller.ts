@@ -1,4 +1,5 @@
 import { Controller, Get } from "@nestjs/common";
+import { Public } from "../modules/permissions/access.decorators.js";
 import { ApiOkResponse, ApiOperation, ApiProperty, ApiTags } from "@nestjs/swagger";
 
 export class HealthResponse {
@@ -10,6 +11,7 @@ export class HealthResponse {
 @Controller("health")
 export class HealthController {
   @Get()
+  @Public()
   @ApiOperation({ summary: "Check that the API is running" })
   @ApiOkResponse({ type: HealthResponse })
   check(): HealthResponse {

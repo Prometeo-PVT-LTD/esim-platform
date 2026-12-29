@@ -9,13 +9,17 @@ export type AuthAuditAction =
   | "auth.sign_in.succeeded"
   | "auth.sign_in.failed"
   | "auth.mfa.failed"
+  | "auth.mfa.verified"
   | "auth.locked"
   | "auth.rate_limited"
+  | "auth.ip_denied"
   | "auth.session.revoked"
   | "auth.signed_out"
   | "auth.owner.created"
   | "auth.owner.link_renewed"
-  | "auth.setup.completed";
+  | "auth.setup.completed"
+  /** Written by the access guard: the role lacks the permission a route needs. */
+  | "permission.denied";
 
 /** The request an auth event came from: its id (X-Request-Id), client IP and user agent. */
 export interface AuthRequestContext {
@@ -48,6 +52,16 @@ export function staffOrUnknown(userId: string | null): AuditActor {
  */
 export function authEvent(
   action: AuthAuditAction,
+  actor: AuditActor,
+  context: AuthRequestContext,
+  details: AuditDetails = {},
+): AuditEventInput {
+  return requestEvent(action, actor, context, details);
+}
+
+/** Any module's event caused by a request, with `ip` and `userAgent` as auth events have. */
+export function requestEvent(
+  action: string,
   actor: AuditActor,
   context: AuthRequestContext,
   details: AuditDetails = {},

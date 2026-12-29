@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { requiresMfa } from "../../src/modules/permissions/authorize.js";
 import { permissionCodesForRole } from "../../src/modules/permissions/permission-codes.js";
 import { type AuthApp, startAuthApp, type TestStaff } from "./auth-app.js";
 
@@ -95,13 +96,16 @@ describe("GET /auth/me", () => {
     const { jar } = await signIn(staff);
     const reply = await me(jar);
     expect(reply.status).toBe(200);
-    const expected = [...permissionCodesForRole("billing")].sort();
+    const expected = [...permissionCodesForRole("billing")]
+      .sort()
+      .map((code) => ({ code, requiresMfa: requiresMfa(code) }));
     expect(reply.body).toEqual({
       id: staff.id,
       name: staff.name,
       username: staff.username,
       role: "billing",
       permissions: expected,
+      mfaVerifiedUntil: null,
     });
   });
 

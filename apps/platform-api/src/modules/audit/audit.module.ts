@@ -4,7 +4,7 @@ import { AuditService } from "./audit.service.js";
 
 /**
  * Provides the AuditWriter and the AuditService. Needs PrismaService (DatabaseModule,
- * global). There is no controller: the endpoints wait for the authorization guard.
+ * global). The HTTP endpoints are in AuditHttpModule, which only the API loads.
  */
 @Module({
   providers: [AuditWriter, AuditService],

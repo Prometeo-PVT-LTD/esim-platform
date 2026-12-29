@@ -127,6 +127,17 @@ describe("AuditService.list", () => {
     ["several filters", () => ({ tenantId, actorType: "staff", action: "test.update" }), [5]],
     ["filters nothing matches", () => ({ actorType: "system", requestId: "req-1" }), []],
     ["part of an action", () => ({ action: "test" }), []],
+    ["an action prefix", () => ({ actionPrefix: "test." }), [6, 5, 4, 3, 2, 1]],
+    ["a longer action prefix", () => ({ actionPrefix: "test.up" }), [6, 5]],
+    ["a prefix and an exact action", () => ({ actionPrefix: "test.", action: "test.job" }), [3]],
+    [
+      "a prefix the exact action does not have",
+      () => ({ actionPrefix: "x.", action: "test.job" }),
+      [],
+    ],
+    ["a prefix with _ taken literally", () => ({ actionPrefix: "test_" }), []],
+    ["a prefix with % taken literally", () => ({ actionPrefix: "%" }), []],
+    ["a prefix with a real _", () => ({ actionPrefix: "test.sign_" }), [4]],
   ])("filters by %s", async (_case, query, expected) => {
     expect(await numbers(query())).toEqual(expected);
   });
@@ -186,7 +197,7 @@ describe("AuditService.list", () => {
 });
 
 describe("AuditModule in the API", () => {
-  it("provides the service, but no audit endpoint", async () => {
+  it("provides the service; GET /audit is behind the access guard", async () => {
     const folder = new TempSecretFolder();
     try {
       const env = folder.writeAll({ ...testSecretValues(), DATABASE_URL_FILE: db.url });
@@ -198,7 +209,8 @@ describe("AuditModule in the API", () => {
         await app.listen(0, "127.0.0.1");
         const { events } = await app.get(AuditService, { strict: false }).list({ limit: 1 });
         expect(events).toHaveLength(1);
-        for (const path of ["audit", "platform-audit", "audit-events"]) {
+        expect((await fetch(`${await app.getUrl()}/audit`)).status).toBe(401);
+        for (const path of ["platform-audit", "audit-events"]) {
           expect((await fetch(`${await app.getUrl()}/${path}`)).status).toBe(404);
         }
       } finally {

@@ -65,8 +65,22 @@ it is not decided yet, so the command only prints it.
 ## Reading the log
 
 `AuditService.list(query)` returns pages of events, newest first, filtered by staff member,
-actor type, tenant, action, request id and time. It does not check permissions.
+actor type, tenant, action (exact, or `actionPrefix` such as `tenant.`), request id and
+time. It does not check permissions. `actionPrefix` is matched literally: `%` and `_` are
+not wildcards.
 
-There is no endpoint yet. Viewing, exporting and checking the log over HTTP wait for the
-authorization guard (P0-A04) and must require `platform_audit.view`, `platform_audit.export`
-and `platform_audit.verify`.
+### Over HTTP
+
+`audit.controller.ts`, in `AuditHttpModule` (loaded by the API only, not the worker):
+
+| Endpoint | Permission | Does |
+|---|---|---|
+| `GET /audit` | `platform_audit.view` | One page of events. Filters: `tenantId`, `platformUserId`, `action`, `actionPrefix`, `from` (included), `to` (not included). `limit` 1 to 100 (default 50); pass `nextCursor` as `cursor` for the next page |
+| `GET /audit/export` | `platform_audit.export` | The same filters, as a CSV file. At most 10,000 rows: when more match, nothing is exported (422 `invalid_input`) and the filters must be narrowed. Audited as `platform_audit.exported`, with the filters and the row count |
+| `POST /audit/verify` | `platform_audit.verify` | Runs `verifyAuditChain`: `{ ok, rowsChecked, firstBadRowId, problem, latestHash }`. Audited as `platform_audit.verified`, with the result |
+
+- A wrong, unknown or repeated filter, or `from` not before `to`: 422
+  `{"error":{"code":"invalid_input","details":{"problems":[…]}}}`.
+- CSV columns: `id`, `created_at`, `action`, `actor`, `platform_user_id`, `tenant_id`,
+  `request_id`, `details` (JSON, already redacted). A cell starting with `=`, `+`, `-`, `@`
+  or a tab gets a leading `'`, so a spreadsheet never runs it as a formula.

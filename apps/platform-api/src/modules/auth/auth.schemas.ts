@@ -32,7 +32,18 @@ export const profileResponseSchema = z.object({
   name: z.string(),
   username: z.string(),
   role: z.string(),
-  permissions: z.array(z.string()),
+  /** Sorted by code. requiresMfa: the action needs a 2FA code confirmed with POST /auth/mfa first. */
+  permissions: z.array(z.object({ code: z.string(), requiresMfa: z.boolean() })),
+  /** Until when this session's last confirmed 2FA code covers MFA actions; null if it does not. */
+  mfaVerifiedUntil: z.iso.datetime().nullable(),
+});
+
+export const stepUpBodySchema = z.object({
+  /** Spaces are allowed, as authenticator apps show "123 456". */
+  code: z
+    .string()
+    .max(20)
+    .transform((value) => value.replace(/\s/g, "")),
 });
 
 export const setupInfoResponseSchema = z.object({

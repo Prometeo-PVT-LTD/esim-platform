@@ -1,4 +1,4 @@
-import type { INestApplication } from "@nestjs/common";
+import type { DynamicModule, INestApplication, Type } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import pg from "pg";
 import { ApiModule } from "../../src/api.module.js";
@@ -47,7 +47,7 @@ export interface Reply {
 
 export interface RequestOptions {
   readonly body?: unknown;
-  /** Sent as X-Forwarded-For (127.0.0.1 is a trusted proxy here). */
+  /** Sent as X-Forwarded-For (127.0.0.1 is a trusted proxy unless env changes TRUSTED_PROXIES). */
   readonly ip?: string;
   /** Default: the admin app's address. null sends no Origin header. */
   readonly origin?: string | null;
@@ -71,7 +71,16 @@ export interface AuthApp {
   /** POST with a JSON body, from the admin app's origin. */
   post(path: string, body: unknown, options?: Omit<RequestOptions, "body">): Promise<Reply>;
   createStaff(options?: StaffOptions): Promise<TestStaff>;
+  /** A full sign-in (password, then code) from this IP. Returns the cookies set. */
+  signIn(staff: TestStaff, ip: string): Promise<Record<string, string>>;
   close(): Promise<void>;
+}
+
+export interface AuthAppOptions {
+  /** Extra modules for this test only, such as sample routes. */
+  readonly imports?: readonly (Type | DynamicModule)[];
+  /** Settings that replace the test defaults, e.g. ADMIN_ALLOWED_IPS or TRUSTED_PROXIES. */
+  readonly env?: Record<string, string>;
 }
 
 let counter = 0;
@@ -80,15 +89,22 @@ let counter = 0;
  * The real API on a throwaway database with a fake clock. 127.0.0.1 is a trusted proxy, so
  * each test can choose its client IP with X-Forwarded-For and keep its own IP limit.
  */
-export async function startAuthApp(): Promise<AuthApp> {
+export async function startAuthApp(options: AuthAppOptions = {}): Promise<AuthApp> {
   const db = await createTestDatabase();
   const folder = new TempSecretFolder();
   const clock = new FakeClock();
   const client = new pg.Client({ connectionString: db.url });
   await client.connect();
   const env = folder.writeAll({ ...testSecretValues(), DATABASE_URL_FILE: db.url });
-  const settings = loadSettings({ ...TEST_VALUES, TRUSTED_PROXIES: "127.0.0.1", ...env });
-  const module = await Test.createTestingModule({ imports: [ApiModule.forRoot(settings)] })
+  const settings = loadSettings({
+    ...TEST_VALUES,
+    TRUSTED_PROXIES: "127.0.0.1",
+    ...options.env,
+    ...env,
+  });
+  const module = await Test.createTestingModule({
+    imports: [ApiModule.forRoot(settings), ...(options.imports ?? [])],
+  })
     .overrideProvider(CLOCK)
     .useValue(clock)
     .compile();
@@ -173,6 +189,18 @@ export async function startAuthApp(): Promise<AuthApp> {
         secret,
         code: (steps = 0) => totpCode(secret, totpStep(clock.now()) + BigInt(steps)),
       };
+    },
+    async signIn(staff, ip) {
+      const first = await request("POST", "/auth/sign-in", {
+        ip,
+        body: { username: staff.username, password: staff.password },
+      });
+      const done = await request("POST", "/auth/sign-in/code", {
+        ip,
+        body: { mfaToken: first.body.mfaToken, code: staff.code() },
+      });
+      if (done.status !== 200) throw new Error(`sign-in failed with ${done.status}`);
+      return done.cookies;
     },
     async close() {
       await app.close();

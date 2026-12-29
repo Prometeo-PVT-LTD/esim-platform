@@ -27,11 +27,21 @@ export interface AuditEventFilter {
   readonly actorType?: string;
   readonly tenantId?: string;
   readonly action?: string;
+  /** Actions that start with this text, taken literally (% and _ are not wildcards). */
+  readonly actionPrefix?: string;
   readonly requestId?: string;
   /** Included. */
   readonly from?: Date;
   /** Not included. */
   readonly to?: Date;
+}
+
+/**
+ * Prisma's startsWith becomes LIKE without escaping, so % and _ in the text would act as
+ * wildcards. Escapes them, and the backslash itself, so the text is matched as written.
+ */
+function likeLiteral(text: string): string {
+  return text.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 
 /** Reads platform_audit_event. Rows are only ever added, by the AuditWriter. */
@@ -60,12 +70,13 @@ export class AuditRepository {
     limit: number,
     afterId?: string,
   ): Promise<AuditEvent[]> {
-    const { actorType, from, to, ...columns } = filter;
+    const { actorType, actionPrefix, from, to, ...columns } = filter;
     return this.db.platformAuditEvent.findMany({
       where: {
         ...columns,
         createdAt: { gte: from, lt: to },
         ...(actorType && { details: { path: ["actor"], equals: actorType } }),
+        ...(actionPrefix && { AND: [{ action: { startsWith: likeLiteral(actionPrefix) } }] }),
       },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: limit,

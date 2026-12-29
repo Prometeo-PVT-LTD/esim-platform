@@ -8,6 +8,7 @@ import {
   requestIdOf,
   setupRequestId,
 } from "../src/core/request-id.js";
+import { Public } from "../src/modules/permissions/access.decorators.js";
 import { setupSwagger } from "../src/swagger.js";
 import { loadTestSettings, TempSecretFolder } from "./test-settings.js";
 
@@ -35,16 +36,19 @@ describe("normalizeRequestId", () => {
 @Controller("test-only")
 class TestOnlyController {
   @Get("id")
+  @Public()
   id(@RequestId() id: string) {
     return { id };
   }
 
   @Get("fails")
+  @Public()
   fails() {
     throw new Error("made-up failure");
   }
 
   @Post("body")
+  @Public()
   body() {
     return {};
   }
