@@ -19,7 +19,13 @@ export class InMemorySecretBackend implements SecretBackend {
     if (this.#secrets.has(name)) {
       throw new PodmanError("create", `secret ${name}`, "Podman answered with HTTP 500", 500);
     }
-    this.#secrets.set(name, { id: randomUUID(), name, labels: { ...labels }, value });
+    this.#secrets.set(name, {
+      id: randomUUID(),
+      name,
+      labels: { ...labels },
+      changedAt: new Date(),
+      value,
+    });
   }
 
   async replaceSecret(name: string, value: string, labels: Labels): Promise<void> {
@@ -29,7 +35,9 @@ export class InMemorySecretBackend implements SecretBackend {
 
   async inspectSecret(nameOrId: string): Promise<PodmanSecret | null> {
     const found = this.#find(nameOrId);
-    return found ? { id: found.id, name: found.name, labels: found.labels } : null;
+    if (!found) return null;
+    const { id, name, labels, changedAt } = found;
+    return { id, name, labels, changedAt };
   }
 
   async readSecretValue(nameOrId: string): Promise<string | null> {

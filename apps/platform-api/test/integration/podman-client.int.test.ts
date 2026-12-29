@@ -96,7 +96,10 @@ describe.skipIf(!podmanSocket)("PodmanClient against a real Podman", () => {
       expect(await client.inspectSecret(name)).toBeNull();
       expect(await client.readSecretValue(name)).toBeNull();
       await client.createSecret(name, VALUE, LABELS);
-      expect(await client.inspectSecret(name)).toMatchObject({ name, labels: LABELS });
+      const created = await client.inspectSecret(name);
+      expect(created).toMatchObject({ name, labels: LABELS });
+      expect(Math.abs(created!.changedAt!.getTime() - Date.now())).toBeLessThan(60_000);
+      expect(await client.secretNames()).toContain(name);
       expect(await client.readSecretValue(name)).toBe(VALUE);
 
       await expect(client.createSecret(name, "other", LABELS)).rejects.toBeInstanceOf(PodmanError);
@@ -106,6 +109,12 @@ describe.skipIf(!podmanSocket)("PodmanClient against a real Podman", () => {
       expect(await client.readSecretValue(name)).toBe("new value");
       const replaced = await client.inspectSecret(name);
       expect(replaced?.labels).toEqual(LABELS);
+      expect(replaced!.changedAt!.getTime()).toBeGreaterThan(created!.changedAt!.getTime());
+
+      // The clean-up of leftovers relies on this: an old id never removes a newer secret.
+      expect(replaced!.id).not.toBe(created!.id);
+      await client.removeSecret(created!.id);
+      expect(await client.readSecretValue(name)).toBe("new value");
 
       await client.removeSecret(replaced!.id);
       expect(await client.inspectSecret(name)).toBeNull();
@@ -139,6 +148,7 @@ describe.skipIf(!podmanSocket)("PodmanClient against a real Podman", () => {
       },
     );
     expect(await client.checkHealth(name)).toBe("not-running");
+    expect(await client.containerNames()).toContain(name);
     await expect(create("service", "true")).rejects.toBeInstanceOf(PodmanError);
 
     await client.startContainer(name);

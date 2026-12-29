@@ -46,7 +46,7 @@ root, which git and the image build both ignore.
 | `STAFF_JWT_SIGNING_KEY_FILE` | `staff_jwt_signing_key.pem` | Ed25519 private key (PEM) that signs staff login tokens |
 | `SUPPORT_TOKEN_SIGNING_KEY_FILE` | `support_token_signing_key.pem` | A **different** Ed25519 private key that signs break-glass support tokens. Tenants get its public key |
 | `ENCRYPTION_KEY_FILE` | `encryption_key` | 32 random bytes in base64, for encrypting values such as TOTP secrets |
-| `TENANT_DB_ADMIN_URL_FILE` | `tenant_db_admin_url.local` | Worker only: the login that creates tenant databases (see "Deploying tenants") |
+| `TENANT_DB_ADMIN_URL_FILE` | `tenant_db_admin_url.local` (your machine), `tenant_db_admin_url` (containers) | Worker only: the login that creates tenant databases (see "Deploying tenants") |
 
 Two more files, `tenant_db_superuser_password` and `tenant_db_provisioner_password`, are read
 only by the `tenant-postgres` container, when it first starts.
@@ -81,8 +81,28 @@ stops and names the missing ones.
 | `TENANT_DB_HOST`, `TENANT_DB_PORT` | The tenant database server, as the tenant containers see it | `tenant-postgres`, `5432` |
 | `TENANT_DB_ADMIN_URL_FILE` | File with the URL the worker uses for that server | `.secrets/tenant_db_admin_url.local` |
 
+In compose these are set in `infra/compose.yaml`, for `platform-worker` only. It also joins the
+`strata-tenants` network. Only the socket's path comes from `.env`, because it differs per
+machine: `COMPOSE_PODMAN_SOCKET`. Find it with the command below, and leave out `unix://`:
+
+```bash
+podman info --format '{{.Host.RemoteSocket.Path}}'
+```
+
+On macOS this is a path inside the Podman machine, so it differs from `PODMAN_SOCKET`.
+
 Whoever can use the Podman socket can control every container of that user. Never give it to
-the API or the admin app. In compose the worker does not have it yet (P0-A08).
+the API or the admin app.
+
+**Local compose only:** `platform-worker` has two extra settings, because it cannot open the
+socket without both. Never copy them to a server or to another service.
+
+| Setting | Why |
+|---|---|
+| `security_opt: label=disable` | SELinux in the Podman machine blocks the socket for containers |
+| `userns_mode: keep-id:uid=1000,gid=1000` | The socket belongs to the user who runs Podman. This makes that user the container's own user |
+
+The worker still runs as a non-root user (`node`, 1000) and is never `privileged`.
 
 Tenant databases live in their own server, the `tenant-postgres` service:
 
@@ -92,6 +112,46 @@ podman compose --env-file .env -f infra/compose.yaml up -d tenant-postgres
 ```
 
 How deploys work is in `apps/platform-api/src/modules/deploy/README.md`.
+
+### Clean-up of leftover secrets
+
+When staff start the new-tenant form but never finish it, its secrets (Yesim token, SFTP login)
+stay behind in Podman. Every hour the worker can delete such leftovers: secrets older than 24
+hours whose tenant is not in the database and has no containers.
+
+**This is paused by default.** It runs only when `SECRET_CLEANUP_PAUSED` is exactly `false`:
+
+| Value | What happens |
+|---|---|
+| missing, empty or `true` | Paused: nothing is deleted. The worker logs a warning at every start |
+| `false` | The clean-up runs every hour |
+| anything else | The worker stops at startup, so a typing mistake is noticed |
+
+Set it in `.env`; compose passes it to the worker. After a change, restart the worker:
+`podman compose --env-file .env -f infra/compose.yaml up -d platform-worker` (or stop and start
+`dev:worker`).
+
+On your own machine, leave it paused. On a server where the new-tenant form is used, turn it
+on, or the secrets of unfinished forms stay there.
+
+The exact rules are in `apps/platform-api/src/modules/maintenance/README.md`.
+
+### Before you restore a database backup
+
+> **If the clean-up is on, set `SECRET_CLEANUP_PAUSED=true` first, or tenant secrets can be
+> deleted for good.**
+
+Tenants created after the backup are missing from it, so their secrets look like leftovers.
+
+1. Set `SECRET_CLEANUP_PAUSED=true` and restart the worker. Its log must say that the clean-up
+   is paused.
+2. Restore the backup.
+3. When every tenant whose secrets you need is in the database again, set it back to `false`
+   and restart the worker.
+
+`db:reset` needs none of this. The worker never deletes a secret that is older than the
+database, so secrets from before a reset are kept. Its log names them, so you can remove the
+ones you do not need.
 
 ## Run it without containers
 
@@ -133,7 +193,7 @@ On macOS with the built-in Python that is `$HOME/Library/Python/3.9/bin`.
 Then, from the root of the repo:
 
 ```bash
-cp .env.example .env       # then set PLATFORM_DB_PASSWORD in .env
+cp .env.example .env       # then set PLATFORM_DB_PASSWORD and COMPOSE_PODMAN_SOCKET in .env
 sh scripts/dev-secrets.sh  # creates the files in .secrets/
 podman compose --env-file .env -f infra/compose.yaml up --build -d
 ```
@@ -161,7 +221,7 @@ Check that it works:
 curl http://localhost:5000/health        # {"status":"ok"}
 curl http://localhost:3100/api/health    # the same answer, through the website
 podman compose --env-file .env -f infra/compose.yaml exec postgres pg_isready
-podman logs esim-platform_platform-worker_1   # "Worker started. No jobs are registered yet."
+podman logs esim-platform_platform-worker_1   # "Worker started."
 ```
 
 Stop it:
@@ -169,6 +229,11 @@ Stop it:
 ```bash
 podman compose --env-file .env -f infra/compose.yaml down
 ```
+
+The worker first finishes the provisioning steps it is running, so this can take up to a
+minute. If you stop it without compose, give it that time: `podman stop -t 60 <container>`.
+Without `-t` Podman kills it after 10 seconds. No work is lost then: the step runs again when
+the worker starts.
 
 The database is kept between runs. To delete it as well, add `-v` to the `down` command.
 
@@ -195,6 +260,9 @@ pnpm db:reset           # wipe the local database and rebuild it from all migrat
 pnpm test:integration   # build a throwaway database from all migrations and test it
 pnpm migrate:check      # fail if the migrations and schema.prisma differ
 ```
+
+**Before you restore a backup, check that the clean-up of secrets is paused:** see
+"Before you restore a database backup" above.
 
 `db:reset` only runs against `127.0.0.1` or `localhost` on port 5433, so it can never wipe a database on a server, and Prisma asks for confirmation before it wipes anything. It refuses to run while a plain `DATABASE_URL` is set. The integration tests create and drop their own database and never touch the local data.
 

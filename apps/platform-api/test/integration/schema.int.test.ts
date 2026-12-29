@@ -194,4 +194,39 @@ describe("rules enforced by the database", () => {
       await expect(subscribe("trial")).rejects.toThrow(/tenant_subscription_one_current_key/);
     });
   });
+
+  it("allows only one active provisioning job per tenant", async () => {
+    await inRollback(async () => {
+      const ownerId = await createOwnerUser();
+      await client.query(
+        `INSERT INTO tenant (name, slug, owner_name, owner_email, created_by)
+         VALUES ('One', 'tenantone', 'Owner', 'owner@example.com', $1),
+                ('Two', 'tenanttwo', 'Owner', 'owner@example.com', $1)`,
+        [ownerId],
+      );
+      const addJob = (slug: string, status: string) =>
+        client.query(
+          `INSERT INTO provisioning_job (tenant_id, type, status, requested_by)
+           SELECT id, 'create', $2::provisioning_job_status, $3 FROM tenant WHERE slug = $1`,
+          [slug, status, ownerId],
+        );
+      // Finished jobs never count, however many there are.
+      for (const status of ["succeeded", "failed", "failed", "cancelled"]) {
+        await addJob("tenantone", status);
+      }
+      for (const first of ["queued", "running", "waiting_manual"]) {
+        await client.query("SAVEPOINT one_active");
+        await addJob("tenantone", first);
+        await addJob("tenanttwo", first); // another tenant is not affected
+        for (const second of ["queued", "running", "waiting_manual"]) {
+          await client.query("SAVEPOINT second_job");
+          await expect(addJob("tenantone", second)).rejects.toThrow(
+            /provisioning_job_one_active_key/,
+          );
+          await client.query("ROLLBACK TO SAVEPOINT second_job");
+        }
+        await client.query("ROLLBACK TO SAVEPOINT one_active");
+      }
+    });
+  });
 });

@@ -88,10 +88,44 @@ services:
   platform-worker:
     image: localhost/esim-platform-api
     command: ["node", "dist/main.worker.js"]
-    environment: *platform-environment
-    secrets: *platform-secrets
+    # The time to finish the current steps after a stop request: the worker waits up to 45
+    # seconds for them. A plain "podman stop" ignores this and needs "-t 60".
+    stop_grace_period: 60s
+    environment:
+      <<: *platform-environment
+      # Only the worker deploys tenants, so only it has these settings, the socket and the
+      # tenants network. Whoever has the socket controls every container of this user.
+      PODMAN_SOCKET: /run/podman/podman.sock
+      TENANT_API_IMAGE: localhost/esim-tenant-api
+      TENANT_NETWORK: strata-tenants
+      TENANT_DB_HOST: tenant-postgres
+      TENANT_DB_PORT: "5432"
+      TENANT_DB_ADMIN_URL_FILE: /run/secrets/tenant_db_admin_url
+      # Only "false" turns on the hourly clean-up of leftover secrets. Not set in .env: paused.
+      SECRET_CLEANUP_PAUSED: ${SECRET_CLEANUP_PAUSED:-true}
+    secrets:
+      - database_url
+      - staff_jwt_signing_key
+      - support_token_signing_key
+      - encryption_key
+      - tenant_db_admin_url
+    volumes:
+      - ${COMPOSE_PODMAN_SOCKET:?set it in .env}:/run/podman/podman.sock
+    # LOCAL COMPOSE ONLY, and only for this service: never copy these two to a server or to
+    # another service. The worker needs both to open the socket. It still runs as the image's
+    # non-root user (node, 1000), and it is not privileged.
+    # - label=disable: SELinux in the Podman machine otherwise blocks the socket.
+    # - keep-id: the socket belongs to the user who runs Podman; this makes that user 1000 here.
+    security_opt:
+      - label=disable
+    userns_mode: "keep-id:uid=1000,gid=1000"
+    networks:
+      - default
+      - tenants
     depends_on:
       postgres:
+        condition: service_healthy
+      tenant-postgres:
         condition: service_healthy
       platform-api:
         condition: service_started
@@ -124,6 +158,8 @@ secrets:
     file: ../.secrets/support_token_signing_key.pem
   encryption_key:
     file: ../.secrets/encryption_key
+  tenant_db_admin_url:
+    file: ../.secrets/tenant_db_admin_url
   tenant_db_superuser_password:
     file: ../.secrets/tenant_db_superuser_password
   tenant_db_provisioner_password:
@@ -139,7 +175,7 @@ networks:
     ipam:
       config:
         - subnet: 10.213.0.0/24
-  # Shared by tenant-postgres and the tenant containers the worker starts. The fixed name is
+  # Shared by tenant-postgres, the worker and the tenant containers it starts. The fixed name is
   # the worker's TENANT_NETWORK.
   tenants:
     name: strata-tenants

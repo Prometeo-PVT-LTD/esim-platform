@@ -1,39 +1,42 @@
 import { type DynamicModule, Module } from "@nestjs/common";
 import { ConfigModule } from "./core/config/config.module.js";
 import { DatabaseModule } from "./core/database/database.module.js";
+import { QueueModule } from "./core/queue/queue.module.js";
 import { SecretStoreModule } from "./core/secrets/secret-store.module.js";
-import type { DeployConfig } from "./core/config/deploy-config.js";
-import type { Settings } from "./core/startup.js";
-import { KeepAliveService } from "./keep-alive.service.js";
+import type { Settings, WorkerSettings } from "./core/startup.js";
 import { AuditModule } from "./modules/audit/audit.module.js";
+import { MaintenanceModule } from "./modules/maintenance/maintenance.module.js";
 import { TenantsModule } from "./modules/tenants/tenants.module.js";
-import { ProvisioningModule } from "./modules/provisioning/provisioning.module.js";
-import { SecretsModule } from "./modules/secrets/secrets.module.js";
-import { DeployModule } from "./modules/deploy/deploy.module.js";
+import { ProvisioningWorkerModule } from "./modules/provisioning/provisioning-worker.module.js";
 import { PodmanModule } from "./modules/deploy/podman/podman.module.js";
+
+/** The WorkerSettings. What is left out is turned off. */
+type WorkerModuleSettings = Settings & Partial<WorkerSettings>;
 
 /**
  * Everything the provisioning worker loads. The settings are loaded once, before Nest
- * starts. Only the worker loads the secrets and deploy modules, because only it may
- * control Podman and create tenant databases.
+ * starts. Only the worker loads the secrets and deploy modules (through
+ * ProvisioningWorkerModule), because only it may control Podman and create tenant databases.
  */
 @Module({})
 export class WorkerModule {
-  static forRoot(settings: Settings & { deploy?: DeployConfig | null }): DynamicModule {
+  static forRoot(settings: WorkerModuleSettings): DynamicModule {
     return {
       module: WorkerModule,
       imports: [
         ConfigModule.forRoot(settings.config),
         SecretStoreModule.forRoot(settings.secrets),
         DatabaseModule,
+        QueueModule.forWorker(),
         AuditModule,
         TenantsModule,
-        ProvisioningModule,
         PodmanModule.forRoot(settings.deploy ?? null),
-        SecretsModule,
-        DeployModule,
+        ProvisioningWorkerModule,
+        MaintenanceModule.forRoot({
+          // Nothing is ever deleted unless the settings clearly allow it.
+          secretCleanup: Boolean(settings.deploy) && settings.secretCleanupPaused === false,
+        }),
       ],
-      providers: [KeepAliveService],
     };
   }
 }

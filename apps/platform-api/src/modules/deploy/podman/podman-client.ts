@@ -21,6 +21,11 @@ export interface PodmanSecret {
   readonly id: string;
   readonly name: string;
   readonly labels: Labels;
+  /**
+   * When its value was last stored: the newer of Podman's two dates, because replacing a secret
+   * keeps its creation date. Null if Podman gave no usable date.
+   */
+  readonly changedAt: Date | null;
 }
 
 /** The parts of a container's details that we use. */
@@ -163,7 +168,19 @@ export class PodmanClient {
   async inspectSecret(name: string): Promise<PodmanSecret | null> {
     const secret = await this.#secretDetails(name, false);
     if (!secret) return null;
-    return { id: secret.ID, name: secret.Spec.Name, labels: secret.Spec.Labels ?? {} };
+    return {
+      id: secret.ID,
+      name: secret.Spec.Name,
+      labels: secret.Spec.Labels ?? {},
+      changedAt: newestDate(secret.CreatedAt, secret.UpdatedAt),
+    };
+  }
+
+  /** The names of all secrets. Podman 4.9.3 leaves the labels out here: inspect each one. */
+  async secretNames(): Promise<string[]> {
+    const call = { action: "list", resource: "the secrets" };
+    const answer = await this.#call({ ...call, method: "GET", path: "/secrets/json" });
+    return this.#json<SecretJson[]>(answer, call).map((secret) => secret.Spec.Name);
   }
 
   /** The secret's value. Null if it does not exist. */
@@ -237,6 +254,18 @@ export class PodmanClient {
   }
 
   // Containers
+
+  /** The names of all containers, running or not. */
+  async containerNames(): Promise<string[]> {
+    const call = { action: "list", resource: "the containers" };
+    const answer = await this.#call({
+      ...call,
+      method: "GET",
+      path: "/containers/json",
+      query: { all: "true" },
+    });
+    return this.#json<{ Names: string[] }[]>(answer, call).flatMap((container) => container.Names);
+  }
 
   /** Creates a container without starting it, and returns its id. Fails if the name is taken. */
   async createContainer(spec: ContainerSpec): Promise<string> {
@@ -455,6 +484,8 @@ export class PodmanClient {
 
 interface SecretJson {
   readonly ID: string;
+  readonly CreatedAt?: string;
+  readonly UpdatedAt?: string;
   readonly Spec: { readonly Name: string; readonly Labels?: Labels | null };
   readonly SecretData?: string;
 }
@@ -519,4 +550,10 @@ export function joinLogFrames(body: Buffer): string {
     at = end;
   }
   return Buffer.concat(parts).toString("utf8");
+}
+
+/** The newest usable date, or null. Podman writes the year 1 for a date that is not set. */
+function newestDate(...values: (string | undefined)[]): Date | null {
+  const times = values.map((value) => Date.parse(value ?? "")).filter((time) => time > 0);
+  return times.length > 0 ? new Date(Math.max(...times)) : null;
 }

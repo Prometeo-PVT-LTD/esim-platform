@@ -163,6 +163,21 @@ describe("answers", () => {
     expect(await client.inspectContainer("abc")).toBeNull();
   });
 
+  it("takes the newer of a secret's two dates, and null when there is none", async () => {
+    const old = "2027-01-01T00:00:00Z";
+    const recent = "2027-01-02T00:00:00.123456789+01:00";
+    const unset = "0001-01-01T00:00:00Z";
+    for (const [CreatedAt, UpdatedAt, expected] of [
+      [old, recent, "2027-01-01T23:00:00.123Z"],
+      [recent, unset, "2027-01-01T23:00:00.123Z"],
+      [unset, unset, undefined],
+      [undefined, "rubbish", undefined],
+    ]) {
+      reply(200, { ID: "abc", CreatedAt, UpdatedAt, Spec: { Name: "x" } });
+      expect((await client.inspectSecret("x"))?.changedAt?.toISOString()).toBe(expected);
+    }
+  });
+
   it("accepts removing, stopping and starting twice", async () => {
     reply(404);
     await client.removeSecret("x");
