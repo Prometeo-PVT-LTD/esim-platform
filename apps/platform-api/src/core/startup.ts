@@ -1,4 +1,5 @@
 import { ConfigError, loadConfig, type PlatformConfig } from "./config/config.js";
+import { type DeployConfig, DeployConfigError, loadDeployConfig } from "./config/deploy-config.js";
 import { FileSecretStore } from "./secrets/file-secret-store.js";
 import { type SecretStore, SecretsError } from "./secrets/secret-store.js";
 
@@ -6,6 +7,12 @@ import { type SecretStore, SecretsError } from "./secrets/secret-store.js";
 export interface Settings {
   readonly config: PlatformConfig;
   readonly secrets: SecretStore;
+}
+
+/** The worker's settings: the shared ones, plus those for deploying tenants. */
+export interface WorkerSettings extends Settings {
+  /** Null when none of the deploy settings are set. */
+  readonly deploy: DeployConfig | null;
 }
 
 /** Thrown when settings or secrets are wrong. Lists every problem; never includes values. */
@@ -37,12 +44,39 @@ export function loadSettings(env: NodeJS.ProcessEnv): Settings {
 }
 
 /**
- * Loads the settings before Nest starts, so a mistake stops the process with one
- * clear message (variable names only, never values) instead of a stack trace.
+ * Loads the shared settings and the worker's own. Reports the problems of all of them
+ * together. The API never calls this, so it never sees the Podman socket or the login
+ * that creates tenant databases.
  */
-export function loadSettingsOrExit(): Settings {
+export function loadWorkerSettings(env: NodeJS.ProcessEnv): WorkerSettings {
+  const messages: string[] = [];
+  let settings: Settings | undefined;
+  let deploy: DeployConfig | null = null;
+
   try {
-    return loadSettings(process.env);
+    settings = loadSettings(env);
+  } catch (error) {
+    if (!(error instanceof StartupSettingsError)) throw error;
+    messages.push(error.message);
+  }
+  try {
+    deploy = loadDeployConfig(env);
+  } catch (error) {
+    if (!(error instanceof DeployConfigError)) throw error;
+    messages.push(error.message);
+  }
+
+  if (!settings || messages.length > 0) throw new StartupSettingsError(messages.join("\n"));
+  return { ...settings, deploy };
+}
+
+/**
+ * Runs a loader before Nest starts, so a mistake stops the process with one clear message
+ * (variable names only, never values) instead of a stack trace.
+ */
+function loadOrExit<T>(load: (env: NodeJS.ProcessEnv) => T): T {
+  try {
+    return load(process.env);
   } catch (error) {
     if (error instanceof StartupSettingsError) {
       console.error(error.message);
@@ -50,4 +84,14 @@ export function loadSettingsOrExit(): Settings {
     }
     throw error;
   }
+}
+
+/** The API's settings. */
+export function loadSettingsOrExit(): Settings {
+  return loadOrExit(loadSettings);
+}
+
+/** The worker's settings. */
+export function loadWorkerSettingsOrExit(): WorkerSettings {
+  return loadOrExit(loadWorkerSettings);
 }

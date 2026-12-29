@@ -11,6 +11,7 @@ Will contain:
 Every step must be safe to repeat, able to resume from the last finished step, and
 cancellable with clean-up. The Yesim API and SFTP checks run before anything is created.
 
-The jobs run in the worker (`main.worker.ts`), not in the API.
+The jobs run in the worker (`main.worker.ts`), not in the API. A job carries the names of
+secrets, never their values.
 
 Nothing is built here yet.

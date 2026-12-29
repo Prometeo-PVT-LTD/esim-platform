@@ -10,10 +10,12 @@ import { AuditModule } from "./modules/audit/audit.module.js";
 import { TenantsModule } from "./modules/tenants/tenants.module.js";
 import { PlansModule } from "./modules/plans/plans.module.js";
 import { ProvisioningModule } from "./modules/provisioning/provisioning.module.js";
-import { SecretsModule } from "./modules/secrets/secrets.module.js";
-import { DeployModule } from "./modules/deploy/deploy.module.js";
 
-/** Everything the HTTP API loads. The settings are loaded once, before Nest starts. */
+/**
+ * Everything the HTTP API loads. The settings are loaded once, before Nest starts.
+ * The secrets and deploy modules are left out on purpose: only the worker may control
+ * Podman and create tenant databases.
+ */
 @Module({})
 export class ApiModule {
   static forRoot(settings: Settings): DynamicModule {
@@ -30,8 +32,6 @@ export class ApiModule {
         TenantsModule,
         PlansModule,
         ProvisioningModule,
-        SecretsModule,
-        DeployModule,
       ],
     };
   }

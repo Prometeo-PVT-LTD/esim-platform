@@ -22,7 +22,8 @@ Tenant code lives in the separate `esim-tenant` repo and is never copied here.
 | platform-admin | http://localhost:3100 |
 | platform-api | http://localhost:5000 |
 | API documentation (Swagger) | http://localhost:5000/docs |
-| Postgres | localhost:5433 |
+| Postgres (platform) | localhost:5433 |
+| Postgres (tenant databases) | localhost:5435 |
 
 ## Settings and secrets
 
@@ -45,6 +46,10 @@ root, which git and the image build both ignore.
 | `STAFF_JWT_SIGNING_KEY_FILE` | `staff_jwt_signing_key.pem` | Ed25519 private key (PEM) that signs staff login tokens |
 | `SUPPORT_TOKEN_SIGNING_KEY_FILE` | `support_token_signing_key.pem` | A **different** Ed25519 private key that signs break-glass support tokens. Tenants get its public key |
 | `ENCRYPTION_KEY_FILE` | `encryption_key` | 32 random bytes in base64, for encrypting values such as TOTP secrets |
+| `TENANT_DB_ADMIN_URL_FILE` | `tenant_db_admin_url.local` | Worker only: the login that creates tenant databases (see "Deploying tenants") |
+
+Two more files, `tenant_db_superuser_password` and `tenant_db_provisioner_password`, are read
+only by the `tenant-postgres` container, when it first starts.
 
 Create them with the script, after setting `PLATFORM_DB_USER`, `PLATFORM_DB_PASSWORD` and
 `PLATFORM_DB_NAME` in `.env`:
@@ -61,6 +66,32 @@ At startup the API and the worker check every setting and secret: each file must
 not be empty, both keys must be Ed25519 private keys and must differ, and the encryption
 key must be exactly 32 bytes. If anything is wrong they stop with a list of the variable
 names to fix. Secret values are never printed or logged.
+
+### Deploying tenants
+
+Only the worker deploys tenants, so only the worker reads these. Set all six or none. With
+none, the worker starts but every deploy fails with a clear message. With only some, it
+stops and names the missing ones.
+
+| Variable | What it is | Local value |
+|---|---|---|
+| `PODMAN_SOCKET` | Path of Podman's API socket | macOS: `podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}'` |
+| `TENANT_API_IMAGE` | The tenant API image, without a version | `localhost/esim-tenant-api` |
+| `TENANT_NETWORK` | The Podman network of the tenant containers and their database server | `strata-tenants` |
+| `TENANT_DB_HOST`, `TENANT_DB_PORT` | The tenant database server, as the tenant containers see it | `tenant-postgres`, `5432` |
+| `TENANT_DB_ADMIN_URL_FILE` | File with the URL the worker uses for that server | `.secrets/tenant_db_admin_url.local` |
+
+Whoever can use the Podman socket can control every container of that user. Never give it to
+the API or the admin app. In compose the worker does not have it yet (P0-A08).
+
+Tenant databases live in their own server, the `tenant-postgres` service:
+
+```bash
+sh scripts/dev-secrets.sh
+podman compose --env-file .env -f infra/compose.yaml up -d tenant-postgres
+```
+
+How deploys work is in `apps/platform-api/src/modules/deploy/README.md`.
 
 ## Run it without containers
 
@@ -110,7 +141,7 @@ podman compose --env-file .env -f infra/compose.yaml up --build -d
 **Always use `up -d`.** The API and the worker wait for the database to be healthy only
 with `up -d`: `podman-compose` 1.6 ignores that wait when `up` runs attached.
 
-This starts four containers: `postgres`, `platform-api`, `platform-worker` and
+This starts five containers: `postgres`, `tenant-postgres`, `platform-api`, `platform-worker` and
 `platform-admin`. The API and the worker use the same image; only the start command differs.
 Each secret file is mounted into them under `/run/secrets/`.
 
@@ -166,6 +197,14 @@ pnpm migrate:check      # fail if the migrations and schema.prisma differ
 ```
 
 `db:reset` only runs against `127.0.0.1` or `localhost` on port 5433, so it can never wipe a database on a server, and Prisma asks for confirmation before it wipes anything. It refuses to run while a plain `DATABASE_URL` is set. The integration tests create and drop their own database and never touch the local data.
+
+The deploy tests also need Podman's API and are skipped without it. They use random names
+starting with `strata-test` and remove only those. From the root of the repo:
+
+```bash
+PODMAN_SOCKET=$(podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}') \
+  pnpm turbo run test:integration
+```
 
 To change the schema: edit `schema.prisma`, then run `pnpm exec prisma migrate dev --name <short-name>` to create a new migration. Never edit a migration that has already been merged.
 
