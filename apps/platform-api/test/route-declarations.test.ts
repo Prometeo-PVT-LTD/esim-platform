@@ -56,6 +56,11 @@ describe("every route of the API declares its access", () => {
         "GET /audit platform_audit.view",
         "GET /audit/export platform_audit.export",
         "POST /audit/verify platform_audit.verify",
+        "GET /plans plan.view",
+        "GET /plans/:id plan.view",
+        "POST /plans plan.create",
+        "PATCH /plans/:id plan.update",
+        "POST /plans/:id/retire plan.retire",
       ].sort(),
     );
   });
