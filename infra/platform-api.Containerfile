@@ -7,7 +7,8 @@ RUN corepack enable
 WORKDIR /repo
 COPY . .
 RUN pnpm install --frozen-lockfile --filter "@esim-platform/platform-api..."
-RUN pnpm --filter @esim-platform/platform-api build
+# builds the API and the workspace packages it uses (contracts)
+RUN pnpm --filter "@esim-platform/platform-api..." build
 # the packages needed at run time only, without the build tools
 RUN pnpm --filter @esim-platform/platform-api deploy --prod --legacy /out
 

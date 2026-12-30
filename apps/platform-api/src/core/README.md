@@ -24,7 +24,9 @@ Shared building blocks every module uses. Built so far:
   is sent together with the change or not at all. A message holds ids only, never a secret.
   The worker connects at startup and creates the queue's tables; it stops if it cannot. The
   API only sends: it connects on its first message, and fails with a clear error if the
-  worker has never run on this database. To add a queue, add it to `queues.ts`.
+  worker has never run on this database. To add a queue, add it to `queues.ts`, and start
+  the new worker before the new API. A queue with the policy `singleton` runs one message at
+  a time per key (`SendOptions.key`); the others wait, and none is refused or dropped.
   `QueueWorker.work` handles messages and `QueueWorker.schedule` sends them at set times, in
   the worker only. pg-boss saves what a handler
   throws, so it is only ever given a code, never the error itself.
