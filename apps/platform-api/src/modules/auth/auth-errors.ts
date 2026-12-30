@@ -7,6 +7,7 @@ export const SIGN_IN_FAILED = "Sign-in failed";
  * Why a sign-in attempt failed. Kept for the audit log only; never sent to the browser.
  * - unknown_user, wrong_password, locked, disabled, invited: the password step
  * - wrong_code, mfa_token_invalid: the code step
+ * - passkey_failed, passkey_counter_mismatch: the code step, done with a passkey
  */
 export type SignInFailureReason =
   | "unknown_user"
@@ -15,7 +16,9 @@ export type SignInFailureReason =
   | "disabled"
   | "invited"
   | "wrong_code"
-  | "mfa_token_invalid";
+  | "mfa_token_invalid"
+  | "passkey_failed"
+  | "passkey_counter_mismatch";
 
 /** A failed attempt. The controller turns it into 401 with SIGN_IN_FAILED. */
 export class SignInFailed extends Error {

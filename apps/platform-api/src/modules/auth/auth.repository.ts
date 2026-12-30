@@ -123,6 +123,22 @@ export class AuthRepository {
     return rows.map((row) => row.id);
   }
 
+  /** Ends every open session of a user except one (the one making the request). */
+  async revokeOtherSessions(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    keepSessionId: string,
+    now: Date,
+  ): Promise<string[]> {
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      UPDATE "platform_session" SET "revoked_at" = ${now}::timestamptz
+      WHERE "platform_user_id" = ${userId}::uuid AND "revoked_at" IS NULL
+        AND "id" <> ${keepSessionId}::uuid
+      RETURNING "id"::text AS "id"`;
+    // Oldest first (session ids are time-ordered), so the audit rows have a fixed order.
+    return rows.map((row) => row.id).sort();
+  }
+
   /**
    * Records a completed sign-in inside the caller's transaction: count back to 0, the
    * code's time-step saved, last_login_at set. Returns false if the step is not newer than
@@ -168,6 +184,41 @@ export class AuthRepository {
       data: { totpLastUsedStep: step },
     });
     if (used.count !== 1) return false;
+    const stamped = await tx.platformSession.updateMany({
+      where: { id: sessionId, platformUserId: userId, revokedAt: null },
+      data: { mfaVerifiedAt: now },
+    });
+    return stamped.count === 1;
+  }
+
+  /**
+   * Records a sign-in completed with a passkey, inside the caller's transaction: count back
+   * to 0, last_login_at set, lock cleared. False if the user is no longer active.
+   */
+  async completePasskeySignIn(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    now: Date,
+  ): Promise<boolean> {
+    const { count } = await tx.platformUser.updateMany({
+      where: { id: userId, status: "active" },
+      data: { failedLoginCount: 0, lastLoginAt: now, lockedUntil: null },
+    });
+    return count === 1;
+  }
+
+  /**
+   * Stamps the session after a passkey confirmed the extra 2FA prompt. Like confirmMfa, it
+   * does not reset the failed-attempt count. False if the user or session is no longer active.
+   */
+  async stampMfa(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    sessionId: string,
+    now: Date,
+  ): Promise<boolean> {
+    const active = await tx.platformUser.count({ where: { id: userId, status: "active" } });
+    if (active !== 1) return false;
     const stamped = await tx.platformSession.updateMany({
       where: { id: sessionId, platformUserId: userId, revokedAt: null },
       data: { mfaVerifiedAt: now },

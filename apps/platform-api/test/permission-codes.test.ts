@@ -8,6 +8,10 @@ import {
 const MFA_CODES = [
   "platform_user.create",
   "platform_user.role.change",
+  "platform_account.password.change",
+  "platform_account.2fa.update",
+  "platform_account.passkey.add",
+  "platform_account.passkey.remove",
   "tenant.create",
   "tenant.suspend",
   "tenant.resume",
@@ -37,7 +41,7 @@ describe("platform permission codes", () => {
     }
   });
 
-  it("marks exactly the 15 MFA codes", () => {
+  it("marks exactly the 19 MFA codes", () => {
     const mfa = PERMISSIONS.filter((p) => p.requiresMfa).map((p) => p.code);
     expect(mfa.sort()).toEqual([...MFA_CODES].sort());
   });

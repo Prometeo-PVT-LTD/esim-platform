@@ -93,6 +93,27 @@ export const setupCodeBodySchema = z.object({
   code: signInCodeBodySchema.shape.code,
 });
 
+/** POST /auth/password. The new password's rules (12 to 128 characters) are checked by the endpoint. */
+export const changePasswordBodySchema = z.object({
+  currentPassword: z.string().min(1).max(1024),
+  newPassword: z.string().min(1).max(1024),
+});
+
+export type ChangePasswordBody = z.infer<typeof changePasswordBodySchema>;
+
+/** POST /auth/2fa/reset. */
+export const totpResetResponseSchema = z.object({
+  /** The new 2FA secret as an otpauth:// address, for a QR code. Shown only this once. */
+  otpauthUri: z.string(),
+  /** Confirm with a code from it before this time, or start again. */
+  expiresAt: z.iso.datetime(),
+});
+
+/** POST /auth/2fa/reset/confirm: a code from the new secret. */
+export const totpResetConfirmBodySchema = z.object({
+  code: signInCodeBodySchema.shape.code,
+});
+
 export const errorResponseSchema = z.object({ message: z.string() });
 
 /** A schema as OpenAPI 3.0 JSON, for the Swagger decorators. */

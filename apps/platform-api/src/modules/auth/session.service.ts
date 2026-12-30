@@ -34,7 +34,21 @@ export type RefreshRefusal =
  * Why a session was ended (details.reason of auth.session.revoked): by the system, or
  * by_self when its own user ended it from their session list.
  */
-export type RevokeReason = "reused" | "expired" | "idle" | "user_inactive" | "by_self";
+/**
+ * Why a session was ended, as written to auth.session.revoked. "locked" (failed attempts),
+ * "disabled" (by staff management), "password_changed" and "2fa_reset" (the person's
+ * other sessions, from their own account) are written where those happen.
+ */
+export type RevokeReason =
+  | "reused"
+  | "expired"
+  | "idle"
+  | "user_inactive"
+  | "by_self"
+  | "locked"
+  | "disabled"
+  | "password_changed"
+  | "2fa_reset";
 
 /** One of a user's own open sessions, as GET /auth/sessions shows it. Never the token. */
 export interface OwnSession {
@@ -127,7 +141,12 @@ export class SessionService {
       },
     });
     if (!session) return { ok: false, reason: "invalid", sessionId: null };
-    const refuse = async (reason: Exclude<RevokeReason, "by_self">): Promise<RefreshResult> => {
+    const refuse = async (
+      reason: Exclude<
+        RevokeReason,
+        "by_self" | "locked" | "disabled" | "password_changed" | "2fa_reset"
+      >,
+    ): Promise<RefreshResult> => {
       await this.end(session.id, context, { action: "auth.session.revoked", reason });
       return { ok: false, reason, sessionId: session.id };
     };

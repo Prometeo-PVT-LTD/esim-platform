@@ -12,6 +12,7 @@ import { AuditHttpModule } from "./modules/audit/audit-http.module.js";
 import { TenantsModule } from "./modules/tenants/tenants.module.js";
 import { PlansModule } from "./modules/plans/plans.module.js";
 import { ProvisioningModule } from "./modules/provisioning/provisioning.module.js";
+import { StaffModule } from "./modules/staff/staff.module.js";
 
 /**
  * Everything the HTTP API loads. The settings are loaded once, before Nest starts.
@@ -33,6 +34,7 @@ export class ApiModule {
         PermissionsModule,
         AuditModule,
         AuditHttpModule,
+        StaffModule,
         TenantsModule,
         PlansModule,
         ProvisioningModule,

@@ -278,7 +278,7 @@ To change the schema: edit `schema.prisma`, then run `pnpm exec prisma migrate d
 
 ## First owner
 
-Platform staff sign in with a password and a 2FA code. To create the first owner, run this
+Platform staff sign in with a password, then a 2FA code or a passkey. To create the first owner, run this
 in the API container; it prints a setup link (valid once, for 24 hours) to open in the
 admin app:
 
@@ -290,10 +290,16 @@ Without containers, run `node apps/platform-api/dist/create-owner.js …` from t
 repo while `pnpm dev` is running (it compiles `dist` already). Do not run `pnpm build` at
 the same time: it empties `dist` and stops `pnpm dev`.
 
-If the owner never finished setting up, `--renew-link` prints a new link. How sign-in,
-sessions and the client IP work is in `apps/platform-api/src/modules/auth/README.md`; how
-routes are protected (permissions, the extra 2FA prompt, the office IP) is in
-`apps/platform-api/src/modules/permissions/README.md`.
+If the owner never finished setting up, `--renew-link` prints a new link.
+
+After that, the owner invites everyone else from the API (`POST /staff/invites`), which
+returns a setup link of the same kind. Where to read more:
+
+| Topic | README |
+|---|---|
+| Sign-in, sessions, passkeys, your own password and 2FA reset, the client IP | `apps/platform-api/src/modules/auth/README.md` |
+| Staff: invites, role changes, disable, enable, unlock | `apps/platform-api/src/modules/staff/README.md` |
+| How routes are protected: permissions, the extra 2FA prompt, the office IP | `apps/platform-api/src/modules/permissions/README.md` |
 
 ## Audit log
 

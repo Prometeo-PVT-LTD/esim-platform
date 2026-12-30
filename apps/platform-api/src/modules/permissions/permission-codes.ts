@@ -2,8 +2,9 @@
 //
 // This is the single list used by the authorization check and the admin app.
 // The migration 20261221000000_platform_permissions seeds the same codes,
-// flags and role links into the database; an integration test keeps the two
-// in step. One permission = one action.
+// flags and role links into the database, and 20261230000000_account_security_mfa
+// marks the four own-account codes MFA; an integration test keeps the list and
+// the database in step. One permission = one action.
 
 export const PLATFORM_ROLES = ["owner", "operator", "support", "billing"] as const;
 
@@ -64,25 +65,25 @@ export const PERMISSIONS = [
   {
     code: "platform_account.password.change",
     description: "Change own password",
-    requiresMfa: false,
+    requiresMfa: true,
     roles: ["owner", "operator", "support", "billing"],
   },
   {
     code: "platform_account.2fa.update",
     description: "Set up or reset own 2FA",
-    requiresMfa: false,
+    requiresMfa: true,
     roles: ["owner", "operator", "support", "billing"],
   },
   {
     code: "platform_account.passkey.add",
     description: "Add a passkey to own account",
-    requiresMfa: false,
+    requiresMfa: true,
     roles: ["owner", "operator", "support", "billing"],
   },
   {
     code: "platform_account.passkey.remove",
     description: "Remove a passkey from own account",
-    requiresMfa: false,
+    requiresMfa: true,
     roles: ["owner", "operator", "support", "billing"],
   },
 
