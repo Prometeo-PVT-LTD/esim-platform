@@ -61,6 +61,12 @@ describe("every route of the API declares its access", () => {
         "POST /plans plan.create",
         "PATCH /plans/:id plan.update",
         "POST /plans/:id/retire plan.retire",
+        "GET /tenants tenant.view",
+        "GET /tenants/:id tenant.view",
+        "PATCH /tenants/:id tenant.update",
+        "PATCH /tenants/:id/limits tenant_limit.update",
+        "POST /tenants/:id/suspend tenant.suspend",
+        "POST /tenants/:id/resume tenant.resume",
       ].sort(),
     );
   });

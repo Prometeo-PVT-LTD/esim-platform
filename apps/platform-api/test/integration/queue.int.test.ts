@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PrismaService } from "../../src/core/database/prisma.service.js";
 import { QueueConnection } from "../../src/core/queue/queue-connection.js";
 import { QueueSender } from "../../src/core/queue/queue-sender.js";
-import { PROVISIONING_QUEUE } from "../../src/core/queue/queues.js";
+import { PROVISIONING_QUEUE, TENANT_LIMITS_QUEUE } from "../../src/core/queue/queues.js";
 import { createTestDatabase, type TestDatabase } from "./test-database.js";
 
 let db: TestDatabase;
@@ -87,5 +87,39 @@ describe("job queue", () => {
       { data: { jobId: "now" }, wait: 0 },
       { data: { jobId: "later" }, wait: 30 },
     ]);
+  });
+
+  it("runs one message per key at a time, and never refuses or drops another", async () => {
+    const send = (tenantId: string) =>
+      prisma.$transaction((tx) =>
+        sender.send(tx, TENANT_LIMITS_QUEUE, { tenantId }, { key: tenantId }),
+      );
+    const boss = await worker.ready();
+    const fetch = async () =>
+      (await boss.fetch<{ tenantId: string }>(TENANT_LIMITS_QUEUE.name, { batchSize: 10 })).map(
+        ({ id, data }) => ({ id, tenantId: data.tenantId }),
+      );
+
+    const first = await send("a");
+    expect(await fetch()).toEqual([{ id: first, tenantId: "a" }]);
+    // While the first runs: two more for the same tenant, and one for another.
+    const second = await send("a");
+    const third = await send("a");
+    const other = await send("b");
+    expect(await fetch()).toEqual([{ id: other, tenantId: "b" }]);
+
+    // The first fails and waits to retry; that does not hold the next one back.
+    await boss.fail(TENANT_LIMITS_QUEUE.name, first);
+    expect(await fetch()).toEqual([{ id: second, tenantId: "a" }]);
+    expect(await send("a")).toEqual(expect.any(String));
+    await boss.complete(TENANT_LIMITS_QUEUE.name, second);
+    expect(await fetch()).toEqual([{ id: third, tenantId: "a" }]);
+  });
+
+  it("says so when this version's queue was not created yet", async () => {
+    const missing = { ...TENANT_LIMITS_QUEUE, name: "not-created" };
+    await expect(
+      prisma.$transaction((tx) => sender.send(tx, missing, { tenantId: "a" }, { key: "a" })),
+    ).rejects.toThrow("Queue not-created is missing. Start the worker first");
   });
 });

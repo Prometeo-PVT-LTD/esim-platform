@@ -1,15 +1,12 @@
 import { z } from "zod";
 import { lineSchema, textSchema } from "../../core/http/text-schema.js";
 import { INTERNAL_PLAN_CODE } from "./internal-plan.js";
+import { limitFields } from "./limit-fields.js";
 
 // Query, body and response shapes of the /plans endpoints. Strict: unknown fields are
 // refused (422).
 
-/** The largest value of a Postgres integer column. */
-const INT_MAX = 2_147_483_647;
 const TRIAL_DAYS_MAX = 365;
-
-const limit = z.int().min(0).max(INT_MAX).nullable().describe("null = unlimited");
 
 /** EUR as text, never a JSON number; always with 6 decimals once read. */
 const price = z
@@ -33,14 +30,7 @@ const editable = {
   billingInterval: z.enum(["monthly", "yearly"]),
   isolationTier: z.enum(["dedicated_server", "dedicated_database"]),
   trialDays: z.int().min(0).max(TRIAL_DAYS_MAX).nullable(),
-  maxSubResellers: limit,
-  maxEsims: limit,
-  maxUsers: limit,
-  maxPackageTemplates: limit,
-  maxStorageGb: limit,
-  customBranding: z.boolean(),
-  customDomain: z.boolean(),
-  apiAccess: z.boolean(),
+  ...limitFields,
 };
 
 /** The limits must be given, so that "unlimited" is always chosen and never forgotten. */
@@ -74,14 +64,7 @@ export const planResponseSchema = z.object({
   billingInterval: editable.billingInterval,
   isolationTier: editable.isolationTier,
   trialDays: z.int().nullable(),
-  maxSubResellers: limit,
-  maxEsims: limit,
-  maxUsers: limit,
-  maxPackageTemplates: limit,
-  maxStorageGb: limit,
-  customBranding: z.boolean(),
-  customDomain: z.boolean(),
-  apiAccess: z.boolean(),
+  ...limitFields,
   status,
   createdAt: z.iso.datetime(),
 });

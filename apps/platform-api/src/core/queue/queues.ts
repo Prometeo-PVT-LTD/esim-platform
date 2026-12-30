@@ -1,6 +1,11 @@
 /** One queue. Message is the type of what it carries: ids only, never a secret. */
 export interface QueueDefinition<Message extends object> {
   readonly name: string;
+  /**
+   * "singleton": one message at a time for each key (SendOptions.key). The others with that
+   * key wait their turn; none is refused or dropped. Fixed once the queue exists.
+   */
+  readonly policy?: "singleton";
   readonly options: {
     /** A worker that is silent for this long is taken for dead. Its message is given out again. */
     readonly heartbeatSeconds: number;
@@ -21,6 +26,13 @@ export const PROVISIONING_QUEUE: QueueDefinition<{ readonly jobId: string }> = {
   options: { heartbeatSeconds: 30, expireInSeconds: 6 * 60 * 60, retryLimit: 10, retryDelay: 30 },
 };
 
+/** Sends a tenant's newest limits and status to the tenant. The key is the tenant's id. */
+export const TENANT_LIMITS_QUEUE: QueueDefinition<{ readonly tenantId: string }> = {
+  name: "tenant-limits",
+  policy: "singleton",
+  options: { heartbeatSeconds: 30, expireInSeconds: 120, retryLimit: 3, retryDelay: 30 },
+};
+
 /** Checks the audit chain, once a day. */
 export const AUDIT_CHECK_QUEUE: QueueDefinition<object> = {
   name: "audit-check",
@@ -36,6 +48,7 @@ export const SECRET_CLEANUP_QUEUE: QueueDefinition<object> = {
 /** Every queue. The worker creates the ones that are missing. To add a queue, add it here. */
 export const QUEUES: readonly QueueDefinition<object>[] = [
   PROVISIONING_QUEUE,
+  TENANT_LIMITS_QUEUE,
   AUDIT_CHECK_QUEUE,
   SECRET_CLEANUP_QUEUE,
 ];

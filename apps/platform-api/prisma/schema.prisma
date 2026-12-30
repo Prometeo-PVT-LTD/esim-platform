@@ -217,20 +217,24 @@ model Tenant {
 
 /// P3. One row per tenant, copied from its plan and editable for custom deals.
 model TenantLimit {
-  tenantId            String   @id @map("tenant_id") @db.Uuid
-  maxSubResellers     Int?     @map("max_sub_resellers")
-  maxEsims            Int?     @map("max_esims")
-  maxUsers            Int?     @map("max_users")
-  maxPackageTemplates Int?     @map("max_package_templates")
-  maxStorageGb        Int?     @map("max_storage_gb")
-  customBranding      Boolean  @default(false) @map("custom_branding")
-  customDomain        Boolean  @default(false) @map("custom_domain")
-  apiAccess           Boolean  @default(false) @map("api_access")
+  tenantId            String    @id @map("tenant_id") @db.Uuid
+  maxSubResellers     Int?      @map("max_sub_resellers")
+  maxEsims            Int?      @map("max_esims")
+  maxUsers            Int?      @map("max_users")
+  maxPackageTemplates Int?      @map("max_package_templates")
+  maxStorageGb        Int?      @map("max_storage_gb")
+  customBranding      Boolean   @default(false) @map("custom_branding")
+  customDomain        Boolean   @default(false) @map("custom_domain")
+  apiAccess           Boolean   @default(false) @map("api_access")
   /// True once edited away from the plan defaults.
-  isCustom            Boolean  @default(false) @map("is_custom")
+  isCustom            Boolean   @default(false) @map("is_custom")
   /// Null when the system copied the values from the plan.
-  updatedById         String?  @map("updated_by") @db.Uuid
-  updatedAt           DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById         String?   @map("updated_by") @db.Uuid
+  /// Sent to the tenant, which ignores an older one. Not @updatedAt: only a limits change,
+  /// suspend or resume may move it, always forward and in whole milliseconds.
+  updatedAt           DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  /// The updated_at the tenant last confirmed. Different = the change has not reached it yet.
+  confirmedUpdatedAt  DateTime? @map("confirmed_updated_at") @db.Timestamptz(6)
 
   tenant    Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   updatedBy PlatformUser? @relation("TenantLimitUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
