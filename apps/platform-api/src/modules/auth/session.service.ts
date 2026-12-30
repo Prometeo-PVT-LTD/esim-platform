@@ -1,4 +1,5 @@
 import { isIP } from "node:net";
+import { z } from "zod";
 import { Inject, Injectable } from "@nestjs/common";
 import type { Prisma } from "../../generated/prisma/client.js";
 import { CLOCK, type Clock } from "../../core/clock.js";
@@ -29,8 +30,26 @@ export interface ClientInfo {
 export type RefreshRefusal =
   "invalid" | "revoked" | "reused" | "expired" | "idle" | "user_inactive";
 
-/** Why a session was ended by the system (details.reason of auth.session.revoked). */
-export type RevokeReason = "reused" | "expired" | "idle" | "user_inactive";
+/**
+ * Why a session was ended (details.reason of auth.session.revoked): by the system, or
+ * by_self when its own user ended it from their session list.
+ */
+export type RevokeReason = "reused" | "expired" | "idle" | "user_inactive" | "by_self";
+
+/** One of a user's own open sessions, as GET /auth/sessions shows it. Never the token. */
+export interface OwnSession {
+  readonly id: string;
+  readonly createdAt: Date;
+  readonly lastUsedAt: Date;
+  readonly expiresAt: Date;
+  readonly ip: string | null;
+  readonly userAgent: string | null;
+  /** True for the session making the request. */
+  readonly current: boolean;
+}
+
+/** What ending one of your own sessions found. */
+export type EndOwnResult = "ended" | "already_ended" | "not_found";
 
 /** How a session ends: the person signed out, or the system ended it. */
 export type SessionEnd =
@@ -108,7 +127,7 @@ export class SessionService {
       },
     });
     if (!session) return { ok: false, reason: "invalid", sessionId: null };
-    const refuse = async (reason: RevokeReason): Promise<RefreshResult> => {
+    const refuse = async (reason: Exclude<RevokeReason, "by_self">): Promise<RefreshResult> => {
       await this.end(session.id, context, { action: "auth.session.revoked", reason });
       return { ok: false, reason, sessionId: session.id };
     };
@@ -181,6 +200,92 @@ export class SessionService {
   }
 
   /**
+   * The user's open sessions, newest first: not revoked, within their 12 hours, and used in
+   * the last 30 minutes (the rule the refresh applies; older ones can never be refreshed).
+   */
+  async listOwn(userId: string, currentSessionId: string): Promise<OwnSession[]> {
+    const sessions = await this.prisma.platformSession.findMany({
+      where: { platformUserId: userId, revokedAt: null, ...this.#stillUsable() },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      select: {
+        id: true,
+        createdAt: true,
+        lastUsedAt: true,
+        expiresAt: true,
+        ip: true,
+        userAgent: true,
+      },
+    });
+    return sessions.map((session) => ({ ...session, current: session.id === currentSessionId }));
+  }
+
+  /**
+   * Ends one of the user's own sessions and audits it (reason by_self), together. A
+   * session of someone else, an unknown id or one that is not an id at all is "not_found",
+   * and nothing changes. An own session already ended is left alone and not audited again.
+   */
+  async endOwn(
+    userId: string,
+    sessionId: string,
+    context: AuthRequestContext,
+  ): Promise<EndOwnResult> {
+    if (!z.uuid().safeParse(sessionId).success) return "not_found";
+    const now = this.clock.now();
+    return this.prisma.$transaction(async (tx) => {
+      const ended = await tx.$queryRaw<{ id: string }[]>`
+        UPDATE "platform_session" SET "revoked_at" = ${now}::timestamptz
+        WHERE "id" = ${sessionId}::uuid AND "platform_user_id" = ${userId}::uuid
+          AND "revoked_at" IS NULL
+        RETURNING "id"::text`;
+      if (ended.length === 0) {
+        const own = await tx.platformSession.count({
+          where: { id: sessionId, platformUserId: userId },
+        });
+        return own === 1 ? "already_ended" : "not_found";
+      }
+      await this.audit.append(tx, bySelfEvent(userId, sessionId, context));
+      return "ended";
+    });
+  }
+
+  /**
+   * Ends every other open session of the user (open as in listOwn), with one audit row per
+   * session, all together. Returns how many were ended.
+   */
+  async endOthers(
+    userId: string,
+    currentSessionId: string,
+    context: AuthRequestContext,
+  ): Promise<number> {
+    const now = this.clock.now();
+    const { lastUsedAt, expiresAt } = this.#stillUsable();
+    return this.prisma.$transaction(async (tx) => {
+      const ended = await tx.$queryRaw<{ id: string }[]>`
+        UPDATE "platform_session" SET "revoked_at" = ${now}::timestamptz
+        WHERE "platform_user_id" = ${userId}::uuid
+          AND "id" <> ${currentSessionId}::uuid
+          AND "revoked_at" IS NULL
+          AND "expires_at" > ${expiresAt.gt}::timestamptz
+          AND "last_used_at" >= ${lastUsedAt.gte}::timestamptz
+        RETURNING "id"::text`;
+      // Oldest first (session ids are time-ordered), so the audit rows have a fixed order.
+      for (const id of ended.map((row) => row.id).sort()) {
+        await this.audit.append(tx, bySelfEvent(userId, id, context));
+      }
+      return ended.length;
+    });
+  }
+
+  /** Within the 12 hours and used in the last 30 minutes (revocation is checked apart). */
+  #stillUsable() {
+    const now = this.clock.now();
+    return {
+      expiresAt: { gt: now },
+      lastUsedAt: { gte: new Date(now.getTime() - SESSION_LIMITS.idleMinutes * 60_000) },
+    };
+  }
+
+  /**
    * The check on every signed-in request, in one small database read: the session belongs
    * to this user, is not revoked, its 12 hours are not up, and the user is active. Returns
    * the user's role, its permission codes as they are now and when the session last
@@ -212,4 +317,12 @@ export interface ActiveStaff {
   readonly permissions: readonly string[];
   /** When the session last confirmed a 2FA code with POST /auth/mfa; null if never. */
   readonly mfaVerifiedAt: Date | null;
+}
+
+/** auth.session.revoked when a user ends one of their own sessions. */
+function bySelfEvent(userId: string, sessionId: string, context: AuthRequestContext) {
+  return authEvent("auth.session.revoked", { type: "staff", userId }, context, {
+    sessionId,
+    reason: "by_self",
+  });
 }

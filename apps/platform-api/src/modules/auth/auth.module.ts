@@ -14,6 +14,7 @@ import { MfaTokenStore } from "./mfa-token-store.js";
 import { IpDeniedMemory, OfficeIpList } from "./office-ip.js";
 import { OfficeIpMiddleware } from "./office-ip.middleware.js";
 import { SessionService } from "./session.service.js";
+import { SessionsController } from "./sessions.controller.js";
 import { SetupController } from "./setup.controller.js";
 import { SetupService } from "./setup.service.js";
 import { FailedAttempts } from "./failed-attempts.js";
@@ -23,7 +24,7 @@ import { StepUpService } from "./step-up.service.js";
 /** Staff sign-in (see README.md). */
 @Module({
   imports: [AuditModule],
-  controllers: [AuthController, SetupController],
+  controllers: [AuthController, SessionsController, SetupController],
   providers: [
     { provide: CLOCK, useValue: systemClock },
     {
