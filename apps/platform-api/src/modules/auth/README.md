@@ -49,6 +49,29 @@ Both are `HttpOnly; SameSite=Strict; Path=/`, and `Secure` everywhere except
   cannot do and ask for a 2FA code before an action marked MFA. The API still checks every
   action itself.
 
+### Your sessions
+
+A signed-in staff member can see and end their **own** sessions (signed in, no permission
+needed). Nobody can see or end someone else's here.
+
+| Request | Does |
+|---|---|
+| `GET /auth/sessions` | `{ sessions: [{ id, createdAt, lastUsedAt, expiresAt, ip, userAgent, current }] }`, newest first. `current` marks the session making the request. Never a token or its hash |
+| `DELETE /auth/sessions/{id}` | Ends one of your sessions (204). Its next request gets 401. Ending the current one also deletes its cookies, as sign-out does |
+| `DELETE /auth/sessions?except=current` | Ends all your other sessions: 200 `{ "ended": n }`. Without `except=current`: 422 `invalid_input` |
+
+- The list shows open sessions only, with the refresh's rule: not ended, within the 12
+  hours, and used in the last 30 minutes. "All except current" ends exactly those, so
+  `ended` matches what the list showed.
+- `DELETE /auth/sessions/{id}` is safe to repeat: an own session already ended answers 204
+  again, without a second audit row. It also ends an own session that is too idle to be
+  listed.
+- Someone else's session, an unknown id or text that is not an id: 404
+  `{"error":{"code":"not_found","message":"Session not found"}}`, and nothing changes.
+- Each session ended is audited as `auth.session.revoked` with `reason: by_self`, including
+  the current one. `auth.signed_out` stays for `POST /auth/sign-out` only.
+- Both DELETEs need the admin app's `Origin`, like every DELETE.
+
 ### Protecting an endpoint
 
 Every route declares who may call it: `@Public()`, `@SignedIn()` or
@@ -124,7 +147,7 @@ person typed (username, password, code) and tokens are never recorded.
 | `auth.mfa.failed` | The code step fails, or a wrong code at `POST /auth/mfa` | the user, or empty for an unknown MFA token | `reason`: `wrong_code`, `mfa_token_invalid`, or the account's status if it changed after the password step. From `POST /auth/mfa`: `reason: wrong_code`, `purpose: step_up` |
 | `auth.mfa.verified` | A correct code at `POST /auth/mfa` | the user | `sessionId` |
 | `auth.locked` | A failure locks the account | the user | `failedLoginCount`, `lockedUntil` |
-| `auth.session.revoked` | The system ends a session | the user | `sessionId`, `reason`: `reused`, `expired`, `idle`, `user_inactive`, `locked` |
+| `auth.session.revoked` | The system ends a session, or the user ends one of their own | the user | `sessionId`, `reason`: `reused`, `expired`, `idle`, `user_inactive`, `locked`; `by_self` when the user ended it from their session list |
 | `auth.signed_out` | The person signs out of an open session | the user | `sessionId` |
 | `auth.rate_limited` | An IP reaches the limit (once per IP per 15 minutes; sign-in, setup and `POST /auth/mfa` together) | empty | |
 | `auth.ip_denied` | A request from outside `ADMIN_ALLOWED_IPS` (once per IP per 15 minutes) | empty | `method` |
@@ -187,6 +210,9 @@ curl -i -c cookies.txt -H "Origin: http://localhost:3100" -H "Content-Type: appl
 curl -b cookies.txt http://localhost:5000/auth/me
 curl -i -b cookies.txt -X POST -H "Origin: http://localhost:3100" -H "Content-Type: application/json" -d '{"code":"<a new code from your app>"}' http://localhost:5000/auth/mfa
 curl -i -b cookies.txt -c cookies.txt -X POST -H "Origin: http://localhost:3100" http://localhost:5000/auth/refresh
+curl -b cookies.txt http://localhost:5000/auth/sessions
+curl -i -b cookies.txt -X DELETE -H "Origin: http://localhost:3100" http://localhost:5000/auth/sessions/<session id>
+curl -i -b cookies.txt -X DELETE -H "Origin: http://localhost:3100" "http://localhost:5000/auth/sessions?except=current"
 curl -i -b cookies.txt -c cookies.txt -X POST -H "Origin: http://localhost:3100" http://localhost:5000/auth/sign-out
 ```
 
@@ -201,7 +227,8 @@ Delete `cookies.txt` when you are done.
 | `sign-in.service.ts` | The two sign-in steps |
 | `step-up.service.ts` | The extra 2FA prompt (`POST /auth/mfa`) |
 | `failed-attempts.ts` | Counting failed attempts: the lock and the per-IP limit, for sign-in and `/auth/mfa` |
-| `session.service.ts` | Sessions: create, refresh, revoke, the per-request check |
+| `session.service.ts` | Sessions: create, refresh, revoke, list and end your own, the per-request check |
+| `sessions.controller.ts` | `GET` and `DELETE /auth/sessions`: your own sessions |
 | `current-staff.ts` | `@CurrentStaff()`: the signed-in staff member the access guard found |
 | `office-ip.ts`, `office-ip.middleware.ts` | The office IP check |
 | `setup.controller.ts`, `setup.service.ts` | The setup link |

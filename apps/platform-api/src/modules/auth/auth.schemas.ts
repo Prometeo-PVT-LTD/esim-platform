@@ -38,6 +38,32 @@ export const profileResponseSchema = z.object({
   mfaVerifiedUntil: z.iso.datetime().nullable(),
 });
 
+export const ownSessionsResponseSchema = z.object({
+  /** Newest first. Never the refresh token or its hash. */
+  sessions: z.array(
+    z.object({
+      id: z.uuid(),
+      createdAt: z.iso.datetime(),
+      /** The last sign-in or refresh. */
+      lastUsedAt: z.iso.datetime(),
+      /** 12 hours after sign-in. */
+      expiresAt: z.iso.datetime(),
+      ip: z.string().nullable(),
+      userAgent: z.string().nullable(),
+      /** True for the session making this request. */
+      current: z.boolean(),
+    }),
+  ),
+});
+
+/** DELETE /auth/sessions must say which ones: only "all except the current one" exists. */
+export const endOthersQuerySchema = z.strictObject({ except: z.literal("current") });
+
+export const endOthersResponseSchema = z.object({
+  /** How many other sessions were ended. */
+  ended: z.int(),
+});
+
 export const stepUpBodySchema = z.object({
   /** Spaces are allowed, as authenticator apps show "123 456". */
   code: z
