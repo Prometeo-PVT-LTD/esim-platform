@@ -18,6 +18,13 @@ export type AuthAuditAction =
   | "auth.owner.created"
   | "auth.owner.link_renewed"
   | "auth.setup.completed"
+  | "auth.passkey.added"
+  | "auth.passkey.removed"
+  | "auth.passkey.failed"
+  | "auth.passkey.counter_mismatch"
+  | "auth.password.changed"
+  | "auth.password.change_failed"
+  | "auth.2fa.reset"
   /** Written by the access guard: the role lacks the permission a route needs. */
   | "permission.denied";
 

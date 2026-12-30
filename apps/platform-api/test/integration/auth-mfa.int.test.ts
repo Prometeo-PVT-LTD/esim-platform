@@ -145,7 +145,7 @@ describe("GET /auth/me", () => {
       code: "tenant.view",
       requiresMfa: false,
     });
-    expect(permissions.filter((p) => p.requiresMfa)).toHaveLength(15);
+    expect(permissions.filter((p) => p.requiresMfa)).toHaveLength(19);
 
     const confirmedAt = t.clock.now();
     expect((await confirm(jar, staff.code(1))).status).toBe(204);

@@ -11,6 +11,12 @@ import { MfaTokenStore, passwordFingerprint } from "./mfa-token-store.js";
 import { verifyPassword } from "./password.js";
 import { type IssuedSession, SessionService } from "./session.service.js";
 import { totpSecretContext, verifyTotp } from "./totp.js";
+import type { PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/server";
+import {
+  type AuthenticationResponse,
+  type PasskeyResult,
+  PasskeysService,
+} from "./passkeys/passkeys.service.js";
 
 /** Where an attempt came from (also recorded in the audit log). */
 export type AttemptContext = AuthRequestContext;
@@ -37,13 +43,15 @@ export interface SignedIn {
 }
 
 /**
- * Staff sign-in in two steps: username and password, then a 2FA code.
+ * Staff sign-in in two steps: username and password, then a 2FA code or a passkey (never a
+ * passkey alone).
  * - Every failure throws SignInFailed (shown to the browser only as "Sign-in failed") and
  *   counts toward the client IP's limit; at 20 in 15 minutes the IP gets SignInRateLimited.
  * - Wrong passwords and wrong codes count together toward the account lock (5, then 15
  *   minutes). The count goes back to 0 only when the whole sign-in succeeds.
  * - Every outcome is audited: auth.sign_in.succeeded, auth.sign_in.failed (password step),
- *   auth.mfa.failed (code step), auth.locked with an auth.session.revoked per session the
+ *   auth.mfa.failed (code step), auth.passkey.failed or auth.passkey.counter_mismatch
+ *   (passkey instead of the code), auth.locked with an auth.session.revoked per session the
  *   lock ended, and auth.rate_limited once per IP per 15 minutes. What was typed is never
  *   recorded; an unknown username leaves platform_user_id empty.
  */
@@ -57,6 +65,7 @@ export class SignInService {
     private readonly encryption: Encryption,
     private readonly sessions: SessionService,
     private readonly audit: AuditWriter,
+    private readonly passkeys: PasskeysService,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
@@ -93,23 +102,8 @@ export class SignInService {
   async checkCode(mfaToken: string, code: string, context: AttemptContext): Promise<SignedIn> {
     await this.refuseIfLimited(context);
     const now = this.clock.now();
-
-    const entry = this.mfaTokens.find(mfaToken);
-    if (!entry) return this.fail(context, "mfa_token_invalid", null);
-
-    const user = await this.repository.findById(entry.userId);
-    const stillValid =
-      user?.status === "active" &&
-      user.passwordHash !== null &&
-      user.totpSecretEnc !== null &&
-      passwordFingerprint(user.passwordHash) === entry.passwordFingerprint;
-    if (!user || !stillValid || user.totpSecretEnc === null) {
-      // Disabled, locked or password changed since step 1: the token ends here.
-      this.mfaTokens.remove(mfaToken);
-      const reason: SignInFailureReason =
-        user && user.status !== "active" ? user.status : "mfa_token_invalid";
-      return this.fail(context, reason, user?.id ?? null);
-    }
+    const user = await this.openStepToken(mfaToken, context);
+    if (user.totpSecretEnc === null) return this.fail(context, "mfa_token_invalid", user.id);
 
     const secret = Buffer.from(
       this.encryption.decrypt(user.totpSecretEnc, totpSecretContext(user.id)),
@@ -134,6 +128,93 @@ export class SignInService {
 
     this.mfaTokens.remove(mfaToken);
     return { user: { id: user.id, name: user.name, role: user.roleCode }, session };
+  }
+
+  /**
+   * Step 2 with a passkey, part 1: options for the browser, for the person's own passkeys.
+   * Their challenge is tied to this step token. no_passkey when they have none.
+   */
+  async passkeyOptions(
+    mfaToken: string,
+    context: AttemptContext,
+  ): Promise<PasskeyResult<PublicKeyCredentialRequestOptionsJSON>> {
+    await this.refuseIfLimited(context);
+    const user = await this.openStepToken(mfaToken, context);
+    return this.passkeys.authenticationOptions(user.id, "sign_in", mfaToken);
+  }
+
+  /**
+   * Step 2 with a passkey, part 2: checks the answer instead of a code. The same rules as
+   * the code: a failure counts toward the lock and the IP's limit and leaves the token
+   * usable (ask for new options); success resets the count and opens the session.
+   */
+  async checkPasskey(
+    mfaToken: string,
+    response: AuthenticationResponse,
+    context: AttemptContext,
+  ): Promise<SignedIn> {
+    await this.refuseIfLimited(context);
+    const now = this.clock.now();
+    const user = await this.openStepToken(mfaToken, context);
+
+    const outcome = await this.passkeys.verifyAssertion(user.id, "sign_in", response, mfaToken);
+    if (!outcome.ok) {
+      const lockedNow = await this.passkeys.recordFailure(context, user.id, outcome, "sign_in");
+      const reason =
+        outcome.reason === "counter_mismatch" ? "passkey_counter_mismatch" : "passkey_failed";
+      throw new SignInFailed(reason, user.id, lockedNow);
+    }
+
+    const session = await this.prisma.$transaction(async (tx) => {
+      if (!(await this.repository.completePasskeySignIn(tx, user.id, now))) return null;
+      if (!(await this.passkeys.markUsed(tx, outcome, now))) return null;
+      const opened = await this.sessions.create(tx, user.id, context, now);
+      await this.audit.append(
+        tx,
+        authEvent("auth.sign_in.succeeded", staffOrUnknown(user.id), context, {
+          sessionId: opened.sessionId,
+          method: "passkey",
+        }),
+      );
+      return opened;
+    });
+    if (!session) {
+      // Disabled meanwhile, or the same passkey answer used twice at the same moment.
+      const lockedNow = await this.passkeys.recordFailure(
+        context,
+        user.id,
+        { ok: false, reason: "verification" },
+        "sign_in",
+      );
+      throw new SignInFailed("passkey_failed", user.id, lockedNow);
+    }
+
+    this.mfaTokens.remove(mfaToken);
+    return { user: { id: user.id, name: user.name, role: user.roleCode }, session };
+  }
+
+  /**
+   * The user of a step token that still works: unknown, used and expired tokens fail; a
+   * user disabled or locked since step 1, or whose password changed, ends the token too.
+   */
+  private async openStepToken(mfaToken: string, context: AttemptContext): Promise<SignInUser> {
+    const entry = this.mfaTokens.find(mfaToken);
+    if (!entry) return this.fail(context, "mfa_token_invalid", null);
+
+    const user = await this.repository.findById(entry.userId);
+    const stillValid =
+      user?.status === "active" &&
+      user.passwordHash !== null &&
+      user.totpSecretEnc !== null &&
+      passwordFingerprint(user.passwordHash) === entry.passwordFingerprint;
+    if (!user || !stillValid) {
+      // Disabled, locked or password changed since step 1: the token ends here.
+      this.mfaTokens.remove(mfaToken);
+      const reason: SignInFailureReason =
+        user && user.status !== "active" ? user.status : "mfa_token_invalid";
+      return this.fail(context, reason, user?.id ?? null);
+    }
+    return user;
   }
 
   private async refuseIfLimited(context: AttemptContext): Promise<void> {

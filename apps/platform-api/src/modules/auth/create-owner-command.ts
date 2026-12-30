@@ -4,7 +4,7 @@ import { PrismaService } from "../../core/database/prisma.service.js";
 import { loadSettings, StartupSettingsError } from "../../core/startup.js";
 import { AuditWriter } from "../audit/audit-writer.js";
 import { commandEvent } from "./auth-audit.js";
-import { inviteStaff, createInvite, revokeOpenInvites, setupLink } from "./invites.js";
+import { inviteStaff, renewInvite, setupLink } from "./invites.js";
 import { type NewStaff, newStaffSchema } from "./staff-rules.js";
 
 export const CREATE_OWNER_EXIT = { done: 0, refused: 1, couldNotRun: 2 } as const;
@@ -28,8 +28,11 @@ const USAGE = [
 /** Statuses that count as "an owner exists": everything but disabled. */
 const LIVE_STATUSES = ["invited", "active", "locked"] as const;
 
-/** Makes two runs at the same moment wait for each other, so only one owner is created. */
-const OWNER_LOCK_SQL = "SELECT pg_advisory_xact_lock(4208810)::text AS locked";
+/**
+ * Makes owner changes at the same moment wait for each other: two create-owner runs (only
+ * one owner is created), and staff changes that could leave no active owner.
+ */
+export const OWNER_LOCK_SQL = "SELECT pg_advisory_xact_lock(4208810)::text AS locked";
 
 export type OwnerResult = { ok: true; token: string } | { ok: false; problem: string };
 
@@ -104,14 +107,9 @@ export async function renewOwnerLink(prisma: Db, audit: Audit, now: Date): Promi
         problem: "The owner has already finished setting up, so there is no link to renew.",
       };
     }
-    const revokedInvites = await revokeOpenInvites(tx, owner.email, now);
-    await tx.platformUser.update({
-      where: { id: owner.id },
-      data: { passwordHash: null, totpSecretEnc: null, totpLastUsedStep: null, updatedAt: now },
-    });
-    const token = await createInvite(
+    const { token, revokedInvites } = await renewInvite(
       tx,
-      { email: owner.email, roleId: owner.roleId, invitedById: null },
+      { userId: owner.id, email: owner.email, roleId: owner.roleId, invitedById: null },
       now,
     );
     await audit.append(

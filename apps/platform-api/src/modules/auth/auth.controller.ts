@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   Body,
+  ConflictException,
   Controller,
   Get,
   HttpCode,
@@ -16,7 +17,7 @@ import { CLOCK, type Clock } from "../../core/clock.js";
 import { PLATFORM_CONFIG, type PlatformConfig } from "../../core/config/config.js";
 import { PrismaService } from "../../core/database/prisma.service.js";
 import { ClientIpResolver } from "../../core/http/client-ip.resolver.js";
-import { ZodBodyPipe } from "../../core/http/zod-body.pipe.js";
+import { ZodBodyPipe, ZodStandardBodyPipe } from "../../core/http/zod-body.pipe.js";
 import { ACCESS_TOKEN_MINUTES, AccessTokens } from "./access-token.js";
 import { requestContextOf } from "./auth-audit.js";
 import { SignInFailed, SignInRateLimited, signInHttpError } from "./auth-errors.js";
@@ -42,7 +43,15 @@ import {
 import { type IssuedSession, SessionService } from "./session.service.js";
 import { SignInService } from "./sign-in.service.js";
 import { StepUpService } from "./step-up.service.js";
-import { standardErrorSchema } from "../../core/http/error-body.js";
+import { errorBody, standardErrorSchema } from "../../core/http/error-body.js";
+import {
+  type SignInPasskeyBody,
+  signInPasskeyBodySchema,
+  signInPasskeyOptionsBodySchema,
+  type StepUpPasskeyBody,
+  stepUpPasskeyBodySchema,
+} from "./passkeys/passkey.schemas.js";
+import { PASSKEY_MESSAGES, type PasskeyResult } from "./passkeys/passkeys.service.js";
 import { mfaVerifiedUntil } from "../permissions/authorize.js";
 import { Public, SignedIn } from "../permissions/access.decorators.js";
 import { CurrentStaff, NOT_SIGNED_IN, type StaffPrincipal } from "./current-staff.js";
@@ -62,6 +71,20 @@ const NOT_SIGNED_IN_RESPONSE = {
 };
 const COOKIES =
   "Sets the platform_access (15 minutes) and platform_refresh cookies: HttpOnly, SameSite=Strict, Path=/, Secure except in development.";
+
+const NO_PASSKEY = {
+  status: 409,
+  description: `The person has no passkey: {"error":{"code":"no_passkey","message":"${PASSKEY_MESSAGES.no_passkey}"}}`,
+  schema: openApi(standardErrorSchema),
+};
+const PASSKEY_OPTIONS =
+  "Pass the answer to navigator.credentials.get(). Only the person's own passkeys are allowed, user verification (PIN or biometrics) is required, and the challenge works once, for 5 minutes.";
+
+/** The options, or 409 no_passkey. */
+function optionsOf<T>(result: PasskeyResult<T>): T {
+  if (result.ok) return result.value;
+  throw new ConflictException(errorBody(result.refusal, PASSKEY_MESSAGES[result.refusal]));
+}
 
 /** Turns a sign-in failure into its generic HTTP error; anything else is passed on. */
 function asHttpError(error: unknown): unknown {
@@ -134,6 +157,60 @@ export class AuthController {
       const { user, session } = await this.signIn.checkCode(
         body.mfaToken,
         body.code,
+        requestContextOf(req, this.clientIp),
+      );
+      this.#setCookies(res, session);
+      return { user };
+    } catch (error) {
+      throw asHttpError(error);
+    }
+  }
+
+  @Post("sign-in/passkey/options")
+  @Public()
+  @HttpCode(200)
+  @ApiOperation({
+    summary: "Step 2 with a passkey, part 1: options for the browser",
+    description: `Instead of the 2FA code, after step 1. Needs the step 1 token, to which the challenge is tied. ${PASSKEY_OPTIONS}`,
+  })
+  @ApiBody({ schema: openApi(signInPasskeyOptionsBodySchema) })
+  @ApiResponse({ status: 200, description: "PublicKeyCredentialRequestOptionsJSON" })
+  @ApiResponse({ status: 401, ...FAILED })
+  @ApiResponse(NO_PASSKEY)
+  @ApiResponse({ status: 429, ...LIMITED })
+  async passkeyOptions(
+    @Body(new ZodStandardBodyPipe(signInPasskeyOptionsBodySchema)) body: { mfaToken: string },
+    @Req() req: IncomingMessage,
+  ) {
+    try {
+      return optionsOf(
+        await this.signIn.passkeyOptions(body.mfaToken, requestContextOf(req, this.clientIp)),
+      );
+    } catch (error) {
+      throw asHttpError(error);
+    }
+  }
+
+  @Post("sign-in/passkey")
+  @Public()
+  @HttpCode(200)
+  @ApiOperation({
+    summary: "Step 2 with a passkey, part 2: the browser's answer",
+    description: `Works like the code step: a failure counts toward the account lock and leaves the step token usable (ask for new options); success opens a session. ${COOKIES}`,
+  })
+  @ApiBody({ schema: openApi(signInPasskeyBodySchema) })
+  @ApiResponse({ status: 200, schema: openApi(signedInResponseSchema) })
+  @ApiResponse({ status: 401, ...FAILED })
+  @ApiResponse({ status: 429, ...LIMITED })
+  async checkPasskey(
+    @Body(new ZodStandardBodyPipe(signInPasskeyBodySchema)) body: SignInPasskeyBody,
+    @Req() req: IncomingMessage,
+    @Res({ passthrough: true }) res: ServerResponse,
+  ) {
+    try {
+      const { user, session } = await this.signIn.checkPasskey(
+        body.mfaToken,
+        body.response,
         requestContextOf(req, this.clientIp),
       );
       this.#setCookies(res, session);
@@ -232,6 +309,48 @@ export class AuthController {
     @Req() req: IncomingMessage,
   ): Promise<void> {
     await this.stepUp.confirm(staff, body.code, requestContextOf(req, this.clientIp));
+  }
+
+  @Post("mfa/passkey/options")
+  @HttpCode(200)
+  @SignedIn()
+  @ApiOperation({
+    summary: "A passkey instead of the 2FA code, part 1: options for the browser",
+    description: `For the actions that answer 403 mfa_required. The challenge is tied to this session. ${PASSKEY_OPTIONS}`,
+  })
+  @ApiResponse({ status: 200, description: "PublicKeyCredentialRequestOptionsJSON" })
+  @ApiResponse(NO_PASSKEY)
+  async stepUpPasskeyOptions(@CurrentStaff() staff: StaffPrincipal) {
+    return optionsOf(await this.stepUp.passkeyOptions(staff));
+  }
+
+  @Post("mfa/passkey")
+  @HttpCode(204)
+  @SignedIn()
+  @ApiOperation({
+    summary: "A passkey instead of the 2FA code, part 2: the browser's answer",
+    description:
+      "Same effect and rules as POST /auth/mfa: this session may do actions marked MFA for 5 minutes; failures count toward the account lock and the per-address limit.",
+  })
+  @ApiBody({ schema: openApi(stepUpPasskeyBodySchema) })
+  @ApiResponse({ status: 204, description: "Confirmed for 5 minutes" })
+  @ApiResponse({
+    status: 400,
+    description: `Code passkey_failed: ${PASSKEY_MESSAGES.passkey_failed}`,
+    schema: openApi(standardErrorSchema),
+  })
+  @ApiResponse({
+    status: 429,
+    description:
+      'Too many failed attempts from this address: {"error":{"code":"too_many_attempts"}}',
+    schema: openApi(standardErrorSchema),
+  })
+  async confirmMfaPasskey(
+    @CurrentStaff() staff: StaffPrincipal,
+    @Body(new ZodStandardBodyPipe(stepUpPasskeyBodySchema)) body: StepUpPasskeyBody,
+    @Req() req: IncomingMessage,
+  ): Promise<void> {
+    await this.stepUp.confirmPasskey(staff, body.response, requestContextOf(req, this.clientIp));
   }
 
   #setCookies(res: ServerResponse, session: IssuedSession): void {

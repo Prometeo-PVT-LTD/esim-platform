@@ -59,8 +59,8 @@ describe("authorize", () => {
     expect(authorize(ALL, "tenant.view", null, NOW)).toBe("allowed");
   });
 
-  it("15 permissions need MFA", () => {
-    expect(PERMISSIONS.filter((p) => requiresMfa(p.code))).toHaveLength(15);
+  it("19 permissions need MFA", () => {
+    expect(PERMISSIONS.filter((p) => requiresMfa(p.code))).toHaveLength(19);
   });
 
   describe("a permission marked MFA", () => {

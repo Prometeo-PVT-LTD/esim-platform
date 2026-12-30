@@ -8,8 +8,9 @@ import { IpRateLimit } from "./ip-rate-limit.js";
 import { MfaTokenStore } from "./mfa-token-store.js";
 
 /**
- * Counts failed 2FA and password attempts, the same way wherever they happen (sign-in and
- * POST /auth/mfa): toward the client IP's limit (20 in 15 minutes) and, for a known
+ * Counts failed password, 2FA and passkey attempts, the same way wherever they happen
+ * (sign-in, the extra 2FA prompt, POST /auth/password; a 2FA reset confirm counts toward
+ * the IP only): toward the client IP's limit (20 in 15 minutes) and, for a known
  * account, toward its lock (5, then 15 minutes). The failure's own audit row is passed in.
  */
 @Injectable()

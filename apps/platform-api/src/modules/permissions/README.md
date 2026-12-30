@@ -83,13 +83,17 @@ Test-only controllers need a declaration too (usually `@Public()`).
 
 ## Actions marked MFA
 
-15 codes need an extra 2FA prompt, such as `tenant.delete`, `tenant.suspend` and
-`invoice.void` (`requiresMfa` in `permission-codes.ts`). The flow in the admin app:
+19 codes need an extra 2FA prompt, such as `tenant.delete`, `tenant.suspend`,
+`invoice.void`, `platform_user.create` and the four `platform_account.*` codes (your own
+password, 2FA app and passkeys). The list is `requiresMfa` in `permission-codes.ts`; the
+migration `20261230000000_account_security_mfa` marked the `platform_account.*` codes. The
+flow in the admin app:
 
 1. `GET /auth/me` returns `permissions: [{ code, requiresMfa }]` and `mfaVerifiedUntil`
    (a time, or null).
 2. Before an action whose code has `requiresMfa`, if `mfaVerifiedUntil` is null or past,
-   ask for a code and send `POST /auth/mfa { code }` (204).
+   ask for a code and send `POST /auth/mfa { code }` (204), or use a passkey instead
+   (`POST /auth/mfa/passkey/options`, then `POST /auth/mfa/passkey { response }`).
 3. Do the action. It is allowed until 5 minutes after the code was confirmed, for this
    session only.
 4. If the action still answers 403 `mfa_required` (the 5 minutes ran out meanwhile), ask
@@ -97,7 +101,8 @@ Test-only controllers need a declaration too (usually `@Public()`).
 
 `POST /auth/mfa` follows the sign-in code rules: each code works once (the code used to
 sign in too), and wrong codes count toward the account lock (5, which also ends the
-session) and the per-IP limit (shared with sign-in). A correct code does not reset the
+session) and the per-IP limit (shared with sign-in); a failed passkey counts the same way.
+A correct code does not reset the
 failed-attempt count; only a full sign-in does. Signing in does not count as a confirmed
 code. Details are in `../auth/README.md`.
 
@@ -134,8 +139,10 @@ The admin app is limited to the office IP from day one.
 
 ## Trying it on your own machine
 
-There are no staff invites yet (P0-A02), so to see a 403 without a second account, sign in
-as the owner and change the owner's role for a moment. Run in the platform database:
+The simplest way to see a 403 is a second account: invite one with `POST /staff/invites`
+(see `../staff/README.md`), for example with the `billing` role, finish its setup link, sign
+in as it and call `GET /audit`. Without a second account, sign in as the owner and change
+the owner's role for a moment. Run in the platform database:
 
 ```sql
 UPDATE platform_user SET role_id = (SELECT id FROM platform_role WHERE code = 'support') WHERE username = 'owner';

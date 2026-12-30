@@ -497,16 +497,18 @@ model PlatformRolePermission {
 
 /// P17. WebAuthn passkeys of platform users.
 model PlatformPasskey {
-  id             String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  platformUserId String    @map("platform_user_id") @db.Uuid
+  id                String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  platformUserId    String    @map("platform_user_id") @db.Uuid
   /// base64url, as returned by WebAuthn libraries.
-  credentialId   String    @unique @map("credential_id")
-  publicKey      Bytes     @map("public_key")
-  signCount      BigInt    @default(0) @map("sign_count")
+  credentialId      String    @unique @map("credential_id")
+  publicKey         Bytes     @map("public_key")
+  signCount         BigInt    @default(0) @map("sign_count")
   /// e.g. "MacBook Touch ID"
-  name           String
-  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  lastUsedAt     DateTime? @map("last_used_at") @db.Timestamptz(6)
+  name              String
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  lastUsedAt        DateTime? @map("last_used_at") @db.Timestamptz(6)
+  /// Last time a sign-in counter was not greater than sign_count. Empty = never; set = flagged.
+  counterMismatchAt DateTime? @map("counter_mismatch_at") @db.Timestamptz(6)
 
   platformUser PlatformUser @relation(fields: [platformUserId], references: [id], onDelete: Restrict)
 

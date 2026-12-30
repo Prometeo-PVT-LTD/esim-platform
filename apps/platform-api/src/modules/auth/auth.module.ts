@@ -1,3 +1,6 @@
+import { AccountController } from "./account.controller.js";
+import { AccountService } from "./account.service.js";
+import { PendingTotpStore } from "./pending-totp-store.js";
 import { type MiddlewareConsumer, Module, type NestModule, RequestMethod } from "@nestjs/common";
 import { CLOCK, systemClock } from "../../core/clock.js";
 import { Encryption } from "../../core/crypto/encryption.js";
@@ -20,11 +23,22 @@ import { SetupService } from "./setup.service.js";
 import { FailedAttempts } from "./failed-attempts.js";
 import { SignInService } from "./sign-in.service.js";
 import { StepUpService } from "./step-up.service.js";
+import { PasskeyChallengeStore } from "./passkeys/passkey-challenge-store.js";
+import { PasskeyRepository } from "./passkeys/passkey.repository.js";
+import { PasskeysController } from "./passkeys/passkeys.controller.js";
+import { PasskeysService } from "./passkeys/passkeys.service.js";
+import { WebAuthnConfig } from "./passkeys/webauthn-config.js";
 
 /** Staff sign-in (see README.md). */
 @Module({
   imports: [AuditModule],
-  controllers: [AuthController, SessionsController, SetupController],
+  controllers: [
+    AuthController,
+    SessionsController,
+    SetupController,
+    PasskeysController,
+    AccountController,
+  ],
   providers: [
     { provide: CLOCK, useValue: systemClock },
     {
@@ -55,8 +69,21 @@ import { StepUpService } from "./step-up.service.js";
     SignInService,
     StepUpService,
     SetupService,
+    WebAuthnConfig,
+    PasskeyChallengeStore,
+    PasskeyRepository,
+    PasskeysService,
+    PendingTotpStore,
+    AccountService,
   ],
-  exports: [SessionService, AccessTokens, CLOCK],
+  exports: [
+    SessionService,
+    AccessTokens,
+    CLOCK,
+    AuthRepository,
+    MfaTokenStore,
+    PasskeyChallengeStore,
+  ],
 })
 export class AuthModule implements NestModule {
   /**
