@@ -1,3 +1,4 @@
+import { likeLiteral } from "../../core/database/like-literal.js";
 import { Prisma } from "../../generated/prisma/client.js";
 import type { AuditRow } from "./audit-hash.js";
 
@@ -34,14 +35,6 @@ export interface AuditEventFilter {
   readonly from?: Date;
   /** Not included. */
   readonly to?: Date;
-}
-
-/**
- * Prisma's startsWith becomes LIKE without escaping, so % and _ in the text would act as
- * wildcards. Escapes them, and the backslash itself, so the text is matched as written.
- */
-function likeLiteral(text: string): string {
-  return text.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 
 /** Reads platform_audit_event. Rows are only ever added, by the AuditWriter. */

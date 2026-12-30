@@ -79,6 +79,17 @@ describe("every route of the API declares its access", () => {
         "POST /staff/:id/disable platform_user.disable",
         "POST /staff/:id/enable platform_user.enable",
         "POST /staff/:id/unlock platform_user.unlock",
+        "GET /plans plan.view",
+        "GET /plans/:id plan.view",
+        "POST /plans plan.create",
+        "PATCH /plans/:id plan.update",
+        "POST /plans/:id/retire plan.retire",
+        "GET /tenants tenant.view",
+        "GET /tenants/:id tenant.view",
+        "PATCH /tenants/:id tenant.update",
+        "PATCH /tenants/:id/limits tenant_limit.update",
+        "POST /tenants/:id/suspend tenant.suspend",
+        "POST /tenants/:id/resume tenant.resume",
       ].sort(),
     );
   });

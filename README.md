@@ -160,6 +160,7 @@ You need Node 22.23.5 and pnpm 12.26.0, a filled-in `.env` and the files in `.se
 
 ```bash
 pnpm install
+pnpm --filter @esim-platform/contracts build
 podman compose --env-file .env -f infra/compose.yaml up -d postgres
 pnpm --filter @esim-platform/platform-api db:migrate
 pnpm dev
@@ -170,6 +171,10 @@ This starts the API and the website. To start the worker too:
 ```bash
 pnpm --filter @esim-platform/platform-api dev:worker
 ```
+
+The worker uses `packages/contracts` in its built form. The `build` command above makes it, and
+`pnpm dev` keeps it up to date. On macOS this worker cannot reach tenant containers, so it cannot
+send them limits, suspend or resume: use the worker container for that.
 
 ## Run it with Podman
 
@@ -204,6 +209,9 @@ with `up -d`: `podman-compose` 1.6 ignores that wait when `up` runs attached.
 This starts five containers: `postgres`, `tenant-postgres`, `platform-api`, `platform-worker` and
 `platform-admin`. The API and the worker use the same image; only the start command differs.
 Each secret file is mounted into them under `/run/secrets/`.
+
+After an update, start the new worker before the new API: the worker creates new queues. Until
+then, changing a tenant's limits, suspending and resuming answer 503 and save nothing.
 
 If a file in `.secrets/` is missing, Podman stops with an error such as
 `statfs .../.secrets/encryption_key: no such file or directory`. Run
@@ -313,7 +321,7 @@ podman exec esim-platform_platform-worker_1 node dist/audit-verify.js
 Or without containers, from the root of the repo:
 
 ```bash
-pnpm --filter @esim-platform/platform-api build
+pnpm --filter "@esim-platform/platform-api..." build
 node apps/platform-api/dist/audit-verify.js
 ```
 

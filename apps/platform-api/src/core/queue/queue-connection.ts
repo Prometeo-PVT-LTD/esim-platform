@@ -89,8 +89,9 @@ export class QueueConnection implements OnApplicationBootstrap, OnModuleDestroy 
 
 /** Creates the missing queues, and gives the others their current options. */
 async function createQueues(boss: PgBoss): Promise<void> {
-  for (const { name, options } of QUEUES) {
-    await boss.createQueue(name, options);
+  for (const { name, policy, options } of QUEUES) {
+    await boss.createQueue(name, { ...options, ...(policy && { policy }) });
+    // Without the policy: pg-boss refuses it here, because it cannot be changed.
     await boss.updateQueue(name, options);
   }
 }
