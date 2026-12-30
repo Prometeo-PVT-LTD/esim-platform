@@ -308,6 +308,30 @@ describe("tenants", () => {
       });
     });
 
+    it("audits only that the notes changed, never the old or new text", async () => {
+      const tenant = await createTenant({ notes: "old-made-up-note" });
+      const path = `/tenants/${tenant.id}`;
+      const cases = [
+        { body: { notes: "new-made-up-note" }, before: {}, after: {} },
+        { body: { notes: null }, before: {}, after: {} },
+        {
+          body: { notes: "third-made-up-note", ownerEmail: "new@example.com" },
+          before: { ownerEmail: "owner@example.com" },
+          after: { ownerEmail: "new@example.com" },
+        },
+      ];
+      for (const { body, before, after } of cases) {
+        const requestId = newRequestId();
+        const reply = await send("owner", "PATCH", path, body, requestId);
+        expect(reply.body.notes).toBe(body.notes);
+        const [row] = await auditOf(requestId);
+        expect(row!.details).toMatchObject({ textChanged: ["notes"] });
+        expect(row!.details.before).toEqual(before);
+        expect(row!.details.after).toEqual(after);
+        expect(JSON.stringify(row)).not.toContain("made-up-note");
+      }
+    });
+
     it("saves and audits nothing when nothing is different", async () => {
       const tenant = await createTenant();
       for (const body of [{}, { name: "Test tenant", notes: null }]) {
@@ -366,17 +390,17 @@ describe("tenants", () => {
     });
 
     it("keeps both of two changes at once, each with the right before values", async () => {
-      const tenant = await createTenant({ notes: "0" });
+      const tenant = await createTenant({ name: "0" });
       const ids = [newRequestId(), newRequestId()];
       await Promise.all(
         ids.map((id, i) =>
-          send("owner", "PATCH", `/tenants/${tenant.id}`, { notes: `${i + 1}` }, id),
+          send("owner", "PATCH", `/tenants/${tenant.id}`, { name: `${i + 1}` }, id),
         ),
       );
       const rows = [...(await auditOf(ids[0]!)), ...(await auditOf(ids[1]!))];
       const steps = rows.map(({ details }) => [
-        (details.before as { notes: string }).notes,
-        (details.after as { notes: string }).notes,
+        (details.before as { name: string }).name,
+        (details.after as { name: string }).name,
       ]);
       const first = steps.find(([before]) => before === "0")!;
       const second = steps.find((step) => step !== first)!;

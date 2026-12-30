@@ -8,6 +8,9 @@ import type { ContainerSpec, HealthCheck, SecretMount } from "./podman/podman-cl
 /** The "node" user of the tenant image. */
 const UID = 1000;
 
+/** The port the tenant's API listens on, inside the tenant network only. */
+export const TENANT_API_PORT = 5100;
+
 /**
  * Which secret each *_FILE variable of the tenant points to. The service key is left out on
  * purpose: a tenant only ever gets its hash. A test checks that these are the names in
@@ -62,7 +65,7 @@ export const TENANT_SERVICES: readonly TenantService[] = [
     key: "api",
     image: (config) => config.tenantApiImage,
     command: ["node", "dist/main.api.js"],
-    healthCheck: healthOnPort(5100),
+    healthCheck: healthOnPort(TENANT_API_PORT),
   },
   {
     key: "worker",

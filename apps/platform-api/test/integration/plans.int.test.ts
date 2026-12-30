@@ -148,7 +148,9 @@ describe("plans", () => {
       const [row, ...others] = await auditOf(requestId);
       expect(others).toEqual([]);
       expect(row).toMatchObject({ action: "plan.create", platform_user_id: staff.billing.id });
-      expect(row!.details).toMatchObject({ actor: "staff", planId: id, before: null, after: plan });
+      expect(row!.details).toMatchObject({ actor: "staff", planId: id, before: null });
+      expect(row!.details.after).toEqual({ ...plan, description: undefined });
+      expect(row!.details).not.toHaveProperty("textChanged");
     });
 
     it("refuses a code that is taken, and audits nothing", async () => {
@@ -215,6 +217,31 @@ describe("plans", () => {
       expect(row!.details).toMatchObject({ planId: plan.id });
       expect(row!.details.before).toEqual({ price: "199.500000", maxEsims: 5000 });
       expect(row!.details.after).toEqual({ price: "250.000000", maxEsims: null });
+    });
+
+    it("audits only that the description was set or changed, never the text", async () => {
+      const text = { description: "old-made-up-text" };
+      const requestIds = [newRequestId(), newRequestId(), newRequestId()] as const;
+      const created = await send("owner", "POST", "/plans", newPlan(text), requestIds[0]);
+      const path = `/plans/${created.body.id as string}`;
+      const body = { description: "new-made-up-text", maxEsims: 1 };
+      expect((await send("owner", "PATCH", path, body, requestIds[1])).body).toMatchObject(body);
+      await send("owner", "PATCH", path, { description: null }, requestIds[2]);
+
+      const rows = [];
+      for (const id of requestIds) rows.push(...(await auditOf(id)));
+      expect(rows.map((row) => [row.action, row.details.textChanged])).toEqual([
+        ["plan.create", ["description"]],
+        ["plan.update", ["description"]],
+        ["plan.update", ["description"]],
+      ]);
+      expect(rows[1]!.details).toMatchObject({
+        before: { maxEsims: 5000 },
+        after: { maxEsims: 1 },
+      });
+      expect(rows[2]!.details).toMatchObject({ before: {}, after: {} });
+      expect(JSON.stringify(rows)).not.toContain("made-up-text");
+      expect(JSON.stringify(rows)).not.toContain('"description":');
     });
 
     it("saves and audits nothing when nothing is different", async () => {

@@ -15,6 +15,7 @@ import { TENANT_LIMITS_QUEUE } from "../../core/queue/queues.js";
 import { isUuid } from "../../core/uuid.js";
 import type { Prisma, TenantLimit } from "../../generated/prisma/client.js";
 import { type AuditEventInput, AuditWriter } from "../audit/audit-writer.js";
+import { changedValues } from "../audit/changed-values.js";
 import type { AuditDetails } from "../audit/redact-details.js";
 import {
   type TenantDetails,
@@ -32,6 +33,9 @@ export const TENANT_MESSAGES = {
   notSuspended: "Only a suspended tenant can be resumed",
   queueDown: "The change could not be queued, so nothing was saved. Try again later",
 } as const;
+
+/** Text staff can write anything in. The audit log only says that it changed. */
+const FREE_TEXT = ["notes"] as const satisfies (keyof TenantUpdate)[];
 
 export type TenantAuditAction =
   "tenant.update" | "limit.update" | "tenant.suspend" | "tenant.resume";
@@ -146,11 +150,11 @@ export class TenantsService {
       );
       if (names.length === 0) return;
 
-      const pick = (from: TenantUpdate) => Object.fromEntries(names.map((n) => [n, from[n]]));
-      const updated = await tenants.update(tenant.id, pick(input));
+      const changes = Object.fromEntries(names.map((name) => [name, input[name]]));
+      const updated = await tenants.update(tenant.id, changes);
       await this.audit.append(
         tx,
-        event("tenant.update", tenant.id, { before: pick(tenant), after: pick(updated) }),
+        event("tenant.update", tenant.id, changedValues(names, FREE_TEXT, tenant, updated)),
       );
     });
   }

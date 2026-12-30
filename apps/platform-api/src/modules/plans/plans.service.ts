@@ -4,6 +4,7 @@ import { errorBody } from "../../core/http/error-body.js";
 import { isUuid } from "../../core/uuid.js";
 import { Prisma, type SubscriptionPlan } from "../../generated/prisma/client.js";
 import { type AuditEventInput, AuditWriter } from "../audit/audit-writer.js";
+import { changedValues } from "../audit/changed-values.js";
 import type { AuditDetails } from "../audit/redact-details.js";
 import { PlansRepository } from "./plans.repository.js";
 import type { PlanCreate, PlanListQuery, PlanUpdate } from "./plans.schemas.js";
@@ -14,6 +15,9 @@ export const PLAN_MESSAGES = {
   retired: "A retired plan cannot be changed",
   alreadyRetired: "The plan is already retired",
 } as const;
+
+/** Text staff can write anything in. The audit log only says that it changed. */
+const FREE_TEXT = ["description"] as const satisfies (keyof PlanUpdate)[];
 
 export type PlanAuditAction = "plan.create" | "plan.update" | "plan.retire";
 
@@ -50,8 +54,16 @@ export class PlansService {
     try {
       return await this.prisma.$transaction(async (tx) => {
         const plan = viewOf(await new PlansRepository(tx).insert(input));
-        const { id: planId, ...after } = plan;
-        await this.audit.append(tx, event("plan.create", { planId, before: null, after }));
+        const { id: planId, description, ...after } = plan;
+        await this.audit.append(
+          tx,
+          event("plan.create", {
+            planId,
+            before: null,
+            after,
+            ...(description !== null && { textChanged: FREE_TEXT }),
+          }),
+        );
         return plan;
       });
     } catch (error) {
@@ -72,11 +84,11 @@ export class PlansService {
       );
       if (names.length === 0) return plan;
 
-      const pick = (from: PlanUpdate) => Object.fromEntries(names.map((n) => [n, from[n]]));
-      const updated = viewOf(await plans.update(id, pick(input)));
+      const changes = Object.fromEntries(names.map((name) => [name, input[name]]));
+      const updated = viewOf(await plans.update(id, changes));
       await this.audit.append(
         tx,
-        event("plan.update", { planId: id, before: pick(plan), after: pick(updated) }),
+        event("plan.update", { planId: id, ...changedValues(names, FREE_TEXT, plan, updated) }),
       );
       return updated;
     });

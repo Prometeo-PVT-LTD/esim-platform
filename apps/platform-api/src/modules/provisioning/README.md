@@ -5,8 +5,11 @@ Creates and changes tenants automatically.
 Will contain:
 
 - the runner that carries out a job's steps in order
-- the create-tenant, upgrade, suspend, resume, backup and delete workflows
+- the create-tenant, upgrade, backup and delete workflows
 - the individual steps
+
+Changing a tenant's limits, suspending and resuming are not provisioning jobs. They have
+their own queue, `tenant-limits`: see `src/modules/tenants/README.md`.
 
 Every step must be safe to repeat, able to resume from the last finished step, and
 cancellable with clean-up. The Yesim API and SFTP checks run before anything is created.

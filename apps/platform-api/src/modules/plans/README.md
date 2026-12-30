@@ -20,7 +20,8 @@ tenants. The API loads this module; the worker does not.
 - A retired plan cannot be chosen for a new tenant, changed, or made active again. It is
   never deleted.
 - The audit row has the plan's id and the values before and after, saved in the same
-  transaction as the change.
+  transaction as the change. For `description` it only says that it was set or changed
+  (`"textChanged": ["description"]`), never the text.
 
 A subscription without `price_override` reads the plan's current price. The task that adds
 subscriptions must copy the price when one starts, or a price change reaches old tenants.

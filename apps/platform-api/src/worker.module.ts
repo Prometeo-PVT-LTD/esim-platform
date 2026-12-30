@@ -7,6 +7,7 @@ import type { Settings, WorkerSettings } from "./core/startup.js";
 import { AuditModule } from "./modules/audit/audit.module.js";
 import { MaintenanceModule } from "./modules/maintenance/maintenance.module.js";
 import { ProvisioningWorkerModule } from "./modules/provisioning/provisioning-worker.module.js";
+import { TenantsWorkerModule } from "./modules/tenants/worker/tenants-worker.module.js";
 import { PodmanModule } from "./modules/deploy/podman/podman.module.js";
 
 /** The WorkerSettings. What is left out is turned off. */
@@ -15,7 +16,8 @@ type WorkerModuleSettings = Settings & Partial<WorkerSettings>;
 /**
  * Everything the provisioning worker loads. The settings are loaded once, before Nest
  * starts. Only the worker loads the secrets and deploy modules (through
- * ProvisioningWorkerModule), because only it may control Podman and create tenant databases.
+ * ProvisioningWorkerModule and TenantsWorkerModule), because only it may control Podman,
+ * create tenant databases and read a tenant's service key.
  */
 @Module({})
 export class WorkerModule {
@@ -30,6 +32,7 @@ export class WorkerModule {
         AuditModule,
         PodmanModule.forRoot(settings.deploy ?? null),
         ProvisioningWorkerModule,
+        TenantsWorkerModule,
         MaintenanceModule.forRoot({
           // Nothing is ever deleted unless the settings clearly allow it.
           secretCleanup: Boolean(settings.deploy) && settings.secretCleanupPaused === false,

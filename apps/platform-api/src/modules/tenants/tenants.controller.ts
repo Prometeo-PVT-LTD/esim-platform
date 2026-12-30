@@ -106,7 +106,7 @@ export class TenantsController {
   @ApiOperation({
     summary: "Change a tenant's details",
     description:
-      "Changes the platform's record only. The tenant's own app gets the name and the owner's email once, when it is set up; a later change here does not reach it. The name shown in the tenant's app and the first admin's sign-in email stay as they are. A missing field stays as it is; null clears a field that may be empty. The slug can never change. When nothing is different, nothing is saved or audited; otherwise audited as tenant.update.",
+      "Changes the platform's record only. The tenant's own app gets the name and the owner's email once, when it is set up; a later change here does not reach it. The name shown in the tenant's app and the first admin's sign-in email stay as they are. A missing field stays as it is; null clears a field that may be empty. The slug can never change. When nothing is different, nothing is saved or audited; otherwise audited as tenant.update, which for notes says only that they changed.",
   })
   @ApiParam(TENANT_ID)
   @ApiBody({ schema: openApi(tenantUpdateSchema) })

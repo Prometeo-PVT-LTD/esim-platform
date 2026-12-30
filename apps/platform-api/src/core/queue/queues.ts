@@ -33,6 +33,12 @@ export const TENANT_LIMITS_QUEUE: QueueDefinition<{ readonly tenantId: string }>
   options: { heartbeatSeconds: 30, expireInSeconds: 120, retryLimit: 3, retryDelay: 30 },
 };
 
+/** Puts the tenants that are still waiting for a change on TENANT_LIMITS_QUEUE again. */
+export const TENANT_LIMITS_SWEEP_QUEUE: QueueDefinition<object> = {
+  name: "tenant-limits-sweep",
+  options: { heartbeatSeconds: 60, expireInSeconds: 300, retryLimit: 0, retryDelay: 0 },
+};
+
 /** Checks the audit chain, once a day. */
 export const AUDIT_CHECK_QUEUE: QueueDefinition<object> = {
   name: "audit-check",
@@ -49,6 +55,7 @@ export const SECRET_CLEANUP_QUEUE: QueueDefinition<object> = {
 export const QUEUES: readonly QueueDefinition<object>[] = [
   PROVISIONING_QUEUE,
   TENANT_LIMITS_QUEUE,
+  TENANT_LIMITS_SWEEP_QUEUE,
   AUDIT_CHECK_QUEUE,
   SECRET_CLEANUP_QUEUE,
 ];

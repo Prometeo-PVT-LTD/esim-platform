@@ -25,10 +25,11 @@ function loadedFrom(entry: string): string[] {
 }
 
 const workerOnly = (file: string) =>
-  /^modules\/(deploy|secrets|maintenance)\//.test(file) || file.includes("provisioning-worker");
+  /^modules\/(deploy|secrets|maintenance|tenants\/worker)\//.test(file) ||
+  file.includes("provisioning-worker");
 
 describe("the split between the API and the worker", () => {
-  it("never loads the deploy, secrets or maintenance module in the API", () => {
+  it("never loads the deploy, secrets, maintenance or tenants/worker code in the API", () => {
     const files = loadedFrom("main.api.ts");
     expect(files).toContain("modules/provisioning/provisioning.module.ts");
     expect(files.filter(workerOnly)).toEqual([]);
@@ -38,6 +39,7 @@ describe("the split between the API and the worker", () => {
     const files = loadedFrom("main.worker.ts");
     expect(files).toContain("modules/deploy/deploy.module.ts");
     expect(files).toContain("modules/secrets/secrets.module.ts");
+    expect(files).toContain("modules/tenants/worker/tenant-api-client.ts");
   });
 
   it("never loads the tenant or plan endpoints in the worker", () => {

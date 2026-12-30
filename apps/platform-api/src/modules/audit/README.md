@@ -44,6 +44,10 @@ Provisioning steps use `system`, with `jobId` and `step` in the details.
   or `authorization` is stored as `"[redacted]"`, at every level. This also hides harmless
   names such as `step_key` or `mapping`, so choose other names for those.
 - Only names are checked. Never pass raw error messages, headers or request bodies.
+- Never store free text that staff write, such as notes or a description: it can hold
+  anything, and a row can never be deleted. Record only that it changed. `changedValues`
+  (`changed-values.ts`) makes the before and after values of a change and puts the names of
+  free text fields in `textChanged`. A new free text field must be added to its caller's list.
 - Dates and bigints become strings, and `undefined` becomes `null`. Turn a `Decimal` into
   a string first; anything else that is not plain JSON is refused.
 

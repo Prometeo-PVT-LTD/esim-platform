@@ -93,7 +93,7 @@ export class PlansController {
   @ApiOperation({
     summary: "Change a plan",
     description:
-      "A missing field stays as it is; a limit of null means unlimited. The limits of existing tenants do not change. The code cannot be changed. When nothing is different, nothing is saved or audited; otherwise audited as plan.update.",
+      "A missing field stays as it is; a limit of null means unlimited. The limits of existing tenants do not change. The code cannot be changed. When nothing is different, nothing is saved or audited; otherwise audited as plan.update, which for the description says only that it changed.",
   })
   @ApiParam(PLAN_ID)
   @ApiBody({ schema: openApi(planUpdateSchema) })
