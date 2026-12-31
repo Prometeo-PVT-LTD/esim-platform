@@ -28,6 +28,6 @@ values are never logged.
 
 Only the worker loads this module, so only the worker reads and writes tenant secrets.
 
-Decided but not built: how `platform-api` hands over the secrets from the new-tenant form
-(P0-A09). See "Left for later tasks" in `src/modules/deploy/README.md`. The worker job that
-deletes leftover secrets is in `src/modules/maintenance`.
+`platform-api` hands the secrets of the new-tenant form to the worker through
+`src/modules/worker-calls`. The worker job that deletes leftover secrets is in
+`src/modules/maintenance`.

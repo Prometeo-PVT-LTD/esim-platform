@@ -72,6 +72,9 @@ export class FakePodman extends InMemorySecretBackend implements DeployPodman {
     this.changes.push(`remove ${name}`);
     this.containers.delete(name);
   }
+  async containerNames() {
+    return [...this.containers.keys()];
+  }
   async inspectContainer(nameOrId: string) {
     const find = () =>
       [...this.containers.values()].find((c) => c.name === nameOrId || c.id === nameOrId) ?? null;

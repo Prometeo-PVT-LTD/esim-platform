@@ -136,7 +136,7 @@ describe("GET /auth/me", () => {
     const first = await me(jar);
     expect(first.body.mfaVerifiedUntil).toBeNull();
     const permissions = first.body.permissions as { code: string; requiresMfa: boolean }[];
-    expect(permissions).toHaveLength(49);
+    expect(permissions).toHaveLength(50);
     expect(permissions.find((p) => p.code === "tenant.delete")).toEqual({
       code: "tenant.delete",
       requiresMfa: true,
@@ -145,7 +145,7 @@ describe("GET /auth/me", () => {
       code: "tenant.view",
       requiresMfa: false,
     });
-    expect(permissions.filter((p) => p.requiresMfa)).toHaveLength(19);
+    expect(permissions.filter((p) => p.requiresMfa)).toHaveLength(20);
 
     const confirmedAt = t.clock.now();
     expect((await confirm(jar, staff.code(1))).status).toBe(204);

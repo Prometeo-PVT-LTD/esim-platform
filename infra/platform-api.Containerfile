@@ -18,6 +18,9 @@ WORKDIR /app
 COPY --from=build /out/package.json ./
 COPY --from=build /out/node_modules ./node_modules
 COPY --from=build /repo/apps/platform-api/dist ./dist
+# where the worker's socket for calls from the API is mounted. A new volume takes over this
+# folder's owner, so the worker, which is not root, can create the socket
+RUN install -d -o node -g node -m 0755 /run/worker-calls
 USER node
 EXPOSE 5000
 # the worker uses the same image with: node dist/main.worker.js

@@ -7,6 +7,7 @@ import { AuditCheck } from "../../src/modules/maintenance/audit-check.js";
 import { ScheduledJobs } from "../../src/modules/maintenance/scheduled-jobs.js";
 import { SecretCleanup } from "../../src/modules/maintenance/secret-cleanup.js";
 import { PodmanError } from "../../src/modules/deploy/podman/podman-errors.js";
+import { isUuid } from "../../src/core/uuid.js";
 import { FakeClock } from "../fake-clock.js";
 import { FakePodman } from "../fake-podman.js";
 import { type ProvisioningSetup, setUpProvisioning, waitFor } from "./provisioning-setup.js";
@@ -23,9 +24,6 @@ class AgedPodman extends FakePodman {
 
   async secretNames() {
     return this.names();
-  }
-  async containerNames() {
-    return [...this.containers.keys()];
   }
   override async inspectSecret(nameOrId: string) {
     const secret = await super.inspectSecret(nameOrId);
@@ -67,6 +65,8 @@ async function plant({
   tenantId = randomUUID() as string,
   hours = 25 as number | null,
   labels = undefined as Record<string, string> | undefined,
+  /** The slug on the record of the form. Null: there is no record. */
+  formSlug = slug as string | null,
 } = {}) {
   const name = `strata-${slug}-${purpose}`;
   await podman.createSecret(
@@ -75,6 +75,11 @@ async function plant({
     labels ?? { "strata.managed": "true", "strata.tenant-id": tenantId },
   );
   podman.ages.set(name, hours);
+  if (formSlug !== null && isUuid(tenantId)) {
+    await setup.prisma.tenantFormSubmission.create({
+      data: { tenantId, slug: formSlug, createdById: setup.staffId },
+    });
+  }
   return { name, slug, tenantId };
 }
 
@@ -120,6 +125,8 @@ describe("clean-up of leftover secrets", () => {
     ["without labels", { labels: {} }],
     ["without a tenant id", { labels: { "strata.managed": "true" } }],
     ["with a tenant id that is not a UUID", { tenantId: "acme" }],
+    ["of no recorded form", { formSlug: null }],
+    ["of a form for another slug", { formSlug: "other" }],
     ["not marked as ours", { labels: { "strata.tenant-id": randomUUID() } }],
   ])("leaves a secret alone that is %s", async (_, change) => {
     await expectLeftAlone((await plant(change)).name);
@@ -138,7 +145,8 @@ describe("clean-up of leftover secrets", () => {
     for (const deletedAt of [null, new Date()]) {
       const tenantId = await setup.newTenant(deletedAt);
       await expectLeftAlone((await plant({ tenantId })).name);
-      await expectLeftAlone((await plant({ tenantId: tenantId.toUpperCase() })).name);
+      const other = await setup.newTenant(deletedAt);
+      await expectLeftAlone((await plant({ tenantId: other.toUpperCase() })).name);
     }
   });
 

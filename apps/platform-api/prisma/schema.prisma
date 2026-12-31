@@ -1,5 +1,5 @@
 // Platform database: what the platform knows ABOUT tenants. No tenant business data.
-// Source: ER Model, Part 1 (19 tables). Columns marked "tenant ref" are plain IDs
+// Source: ER Model, Part 1 (20 tables). Columns marked "tenant ref" are plain IDs
 // from a tenant database, never foreign keys.
 //
 // Conventions:
@@ -177,8 +177,12 @@ model SubscriptionPlan {
   status              PlanStatus      @default(active)
   createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
 
+  /// True only for the plan of the platform's own tenant. Choosing it needs plan.internal.assign.
+  isInternal Boolean @default(false) @map("is_internal")
+
   subscriptions TenantSubscription[]
 
+  @@unique([isInternal], map: "subscription_plan_one_internal_key", where: raw("is_internal"))
   @@map("subscription_plan")
 }
 
@@ -187,7 +191,7 @@ model Tenant {
   id           String       @id @default(dbgenerated("uuidv7()")) @db.Uuid
   name         String
   /// Permanent. Used in the tenant's address and database name.
-  slug         String       @unique
+  slug         String
   status       TenantStatus @default(provisioning)
   ownerName    String       @map("owner_name")
   /// First admin to invite.
@@ -201,6 +205,9 @@ model Tenant {
   updatedAt    DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt    DateTime?    @map("deleted_at") @db.Timestamptz(6)
 
+  /// Set when a tenant that never went live was cancelled and cleaned up. Its slug is free again.
+  slugReleasedAt DateTime? @map("slug_released_at") @db.Timestamptz(6)
+
   createdBy          PlatformUser          @relation("TenantCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   limit              TenantLimit?
   subscriptions      TenantSubscription[]
@@ -211,6 +218,7 @@ model Tenant {
   breakGlassSessions BreakGlassSession[]
   auditEvents        PlatformAuditEvent[]
 
+  @@unique([slug], map: "tenant_slug_key", where: raw("(slug_released_at IS NULL)"))
   @@index([createdById])
   @@map("tenant")
 }
@@ -316,6 +324,13 @@ model TenantDeployment {
   provisionedAt       DateTime?        @map("provisioned_at") @db.Timestamptz(6)
   decommissionedAt    DateTime?        @map("decommissioned_at") @db.Timestamptz(6)
 
+  /// Saved just before the first initial-sync call and never cleared. From then on, a token of
+  /// another Yesim reseller is refused.
+  initialSyncRequestedAt DateTime? @map("initial_sync_requested_at") @db.Timestamptz(6)
+  /// Saved just before the first go-live call and never cleared. From then on, a cancel must
+  /// ask the tenant first.
+  goLiveRequestedAt      DateTime? @map("go_live_requested_at") @db.Timestamptz(6)
+
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@map("tenant_deployment")
@@ -347,6 +362,9 @@ model YesimConnection {
   lastVerifiedAt       DateTime?             @map("last_verified_at") @db.Timestamptz(6)
   webhooksVerifiedAt   DateTime?             @map("webhooks_verified_at") @db.Timestamptz(6)
   firstCdrAt           DateTime?             @map("first_cdr_at") @db.Timestamptz(6)
+
+  /// "SHA256:…", saved at the first successful check. Another key is refused.
+  sftpHostKeyFingerprint String? @map("sftp_host_key_fingerprint")
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
@@ -398,6 +416,23 @@ model ProvisioningJobStep {
   @@unique([provisioningJobId, position])
   @@unique([provisioningJobId, stepKey])
   @@map("provisioning_job_step")
+}
+
+/// P20. One row per submitted new-tenant form, saved before its secrets are stored. The clean-up of
+/// leftover secrets deletes only secrets that have a row here and no tenant.
+model TenantFormSubmission {
+  /// The planned tenant id. Not a foreign key: the tenant may never be created.
+  tenantId    String    @id @map("tenant_id") @db.Uuid
+  slug        String
+  createdById String    @map("created_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  /// Set when the tenant and its job were created.
+  completedAt DateTime? @map("completed_at") @db.Timestamptz(6)
+
+  createdBy PlatformUser @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([createdById])
+  @@map("tenant_form_submission")
 }
 
 /// P9.
@@ -452,6 +487,8 @@ model PlatformUser {
   tenantLimitsUpdated        TenantLimit[]        @relation("TenantLimitUpdatedBy")
   tenantSubscriptionsCreated TenantSubscription[] @relation("TenantSubscriptionCreatedBy")
   provisioningJobsRequested  ProvisioningJob[]    @relation("ProvisioningJobRequestedBy")
+
+  tenantFormSubmissions TenantFormSubmission[]
 
   @@index([roleId])
   @@map("platform_user")

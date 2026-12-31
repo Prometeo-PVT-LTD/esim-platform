@@ -46,6 +46,7 @@ root, which git and the image build both ignore.
 | `STAFF_JWT_SIGNING_KEY_FILE` | `staff_jwt_signing_key.pem` | Ed25519 private key (PEM) that signs staff login tokens |
 | `SUPPORT_TOKEN_SIGNING_KEY_FILE` | `support_token_signing_key.pem` | A **different** Ed25519 private key that signs break-glass support tokens. Tenants get its public key |
 | `ENCRYPTION_KEY_FILE` | `encryption_key` | 32 random bytes in base64, for encrypting values such as TOTP secrets |
+| `WORKER_CALL_KEY_FILE` | `worker_call_key` | 32 random bytes in hex: the API proves itself with it when it calls the worker (see "Calls from the API to the worker") |
 | `TENANT_DB_ADMIN_URL_FILE` | `tenant_db_admin_url.local` (your machine), `tenant_db_admin_url` (containers) | Worker only: the login that creates tenant databases (see "Deploying tenants") |
 
 Two more files, `tenant_db_superuser_password` and `tenant_db_provisioner_password`, are read
@@ -108,16 +109,35 @@ Tenant databases live in their own server, the `tenant-postgres` service:
 
 ```bash
 sh scripts/dev-secrets.sh
-podman compose --env-file .env -f infra/compose.yaml up -d tenant-postgres
+podman-compose --env-file .env -f infra/compose.yaml up -d tenant-postgres
 ```
 
 How deploys work is in `apps/platform-api/src/modules/deploy/README.md`.
+
+### Calls from the API to the worker
+
+Only the worker may write tenant secrets to Podman. So the API sends the secrets of the
+new-tenant form (Yesim token, SFTP login) straight to the worker, over a Unix socket that only
+those two share. Set both of these on the API and the worker, with the same values, or none:
+
+| Variable | What it is |
+|---|---|
+| `WORKER_CALL_SOCKET` | Path of the socket. The worker creates it |
+| `WORKER_CALL_KEY_FILE` | File with the key. Used for nothing else |
+
+In compose both are set. The socket is in the volume `worker-calls`, which the API can only
+read. Never give that volume to another service. Without the two settings both apps start, but
+the form cannot store its secrets.
+
+Only one worker can use the socket. A second one stops at startup and says that another worker
+already answers. More is in `apps/platform-api/src/modules/worker-calls/README.md`.
 
 ### Clean-up of leftover secrets
 
 When staff start the new-tenant form but never finish it, its secrets (Yesim token, SFTP login)
 stay behind in Podman. Every hour the worker can delete such leftovers: secrets older than 24
-hours whose tenant is not in the database and has no containers.
+hours that belong to a recorded form, and whose tenant is not in the database and has no
+containers.
 
 **This is paused by default.** It runs only when `SECRET_CLEANUP_PAUSED` is exactly `false`:
 
@@ -128,7 +148,7 @@ hours whose tenant is not in the database and has no containers.
 | anything else | The worker stops at startup, so a typing mistake is noticed |
 
 Set it in `.env`; compose passes it to the worker. After a change, restart the worker:
-`podman compose --env-file .env -f infra/compose.yaml up -d platform-worker` (or stop and start
+`podman-compose --env-file .env -f infra/compose.yaml up -d platform-worker` (or stop and start
 `dev:worker`).
 
 On your own machine, leave it paused. On a server where the new-tenant form is used, turn it
@@ -161,7 +181,7 @@ You need Node 22.23.5 and pnpm 12.26.0, a filled-in `.env` and the files in `.se
 ```bash
 pnpm install
 pnpm --filter @esim-platform/contracts build
-podman compose --env-file .env -f infra/compose.yaml up -d postgres
+podman-compose --env-file .env -f infra/compose.yaml up -d postgres
 pnpm --filter @esim-platform/platform-api db:migrate
 pnpm dev
 ```
@@ -186,21 +206,18 @@ podman machine init        # macOS and Windows only
 podman machine start       # macOS and Windows only
 ```
 
-`podman compose` hands the work to another program. Make sure it uses `podman-compose`:
+If `podman-compose` is not found, add the folder pip installed it into to your `PATH`. On macOS
+with the built-in Python that is `$HOME/Library/Python/3.9/bin`.
 
-```bash
-export PODMAN_COMPOSE_PROVIDER=podman-compose
-```
-
-If it says `podman-compose` is not found, add the folder pip installed it into to your `PATH`.
-On macOS with the built-in Python that is `$HOME/Library/Python/3.9/bin`.
+Always use `podman-compose`, with the dash. `podman compose` can hand the work to Docker
+Compose, which gives the containers other names and does not know the ones you already have.
 
 Then, from the root of the repo:
 
 ```bash
 cp .env.example .env       # then set PLATFORM_DB_PASSWORD and COMPOSE_PODMAN_SOCKET in .env
 sh scripts/dev-secrets.sh  # creates the files in .secrets/
-podman compose --env-file .env -f infra/compose.yaml up --build -d
+podman-compose --env-file .env -f infra/compose.yaml up --build -d
 ```
 
 **Always use `up -d`.** The API and the worker wait for the database to be healthy only
@@ -210,7 +227,8 @@ This starts five containers: `postgres`, `tenant-postgres`, `platform-api`, `pla
 `platform-admin`. The API and the worker use the same image; only the start command differs.
 Each secret file is mounted into them under `/run/secrets/`.
 
-After an update, start the new worker before the new API: the worker creates new queues. Until
+After an update, run `sh scripts/dev-secrets.sh` again: it adds the files that are new and
+changes nothing else. Start the new worker before the new API: the worker creates new queues. Until
 then, changing a tenant's limits, suspending and resuming answer 503 and save nothing.
 
 If a file in `.secrets/` is missing, Podman stops with an error such as
@@ -228,14 +246,14 @@ Check that it works:
 ```bash
 curl http://localhost:5000/health        # {"status":"ok"}
 curl http://localhost:3100/api/health    # the same answer, through the website
-podman compose --env-file .env -f infra/compose.yaml exec postgres pg_isready
+podman-compose --env-file .env -f infra/compose.yaml exec postgres pg_isready
 podman logs esim-platform_platform-worker_1   # "Worker started."
 ```
 
 Stop it:
 
 ```bash
-podman compose --env-file .env -f infra/compose.yaml down
+podman-compose --env-file .env -f infra/compose.yaml down
 ```
 
 The worker first finishes the provisioning steps it is running, so this can take up to a
@@ -249,7 +267,7 @@ The database is kept between runs. To delete it as well, add `-v` to the `down` 
 
 The platform database schema lives in `apps/platform-api/prisma/`:
 
-- `schema.prisma`: the 19 platform tables
+- `schema.prisma`: the 20 platform tables
 - `migrations/`: the SQL that builds the database, applied in order
 
 Prisma reads the database URL from the file named by `DATABASE_URL_FILE` in the root
@@ -257,7 +275,7 @@ Prisma reads the database URL from the file named by `DATABASE_URL_FILE` in the 
 `DATABASE_URL` directly instead. Start Postgres first:
 
 ```bash
-podman compose --env-file .env -f infra/compose.yaml up -d postgres
+podman-compose --env-file .env -f infra/compose.yaml up -d postgres
 ```
 
 Then, from `apps/platform-api`:

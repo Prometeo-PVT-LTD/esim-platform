@@ -1,6 +1,6 @@
 # Permissions
 
-Decides what each staff member may do. One permission = one action; the 49 codes and which
+Decides what each staff member may do. One permission = one action; the 50 codes and which
 of the 4 roles (owner, operator, support, billing) hold each one are in
 `permission-codes.ts`. The database is seeded with the same list by the migration
 `20261221000000_platform_permissions`, and an integration test keeps the two in step.
@@ -83,7 +83,7 @@ Test-only controllers need a declaration too (usually `@Public()`).
 
 ## Actions marked MFA
 
-19 codes need an extra 2FA prompt, such as `tenant.delete`, `tenant.suspend`,
+20 codes need an extra 2FA prompt, such as `tenant.delete`, `tenant.suspend`,
 `invoice.void`, `platform_user.create` and the four `platform_account.*` codes (your own
 password, 2FA app and passkeys). The list is `requiresMfa` in `permission-codes.ts`; the
 migration `20261230000000_account_security_mfa` marked the `platform_account.*` codes. The
@@ -159,7 +159,7 @@ UPDATE platform_user SET role_id = (SELECT id FROM platform_role WHERE code = 'o
 
 | File | What |
 |---|---|
-| `permission-codes.ts` | The 49 codes, their MFA marks and the roles that hold them |
+| `permission-codes.ts` | The 50 codes, their MFA marks and the roles that hold them |
 | `access.decorators.ts` | `@Public()`, `@SignedIn()`, `@RequirePermission()` |
 | `access.guard.ts` | The check before every route |
 | `authorize.ts` | The policy check and the 5-minute MFA rule |

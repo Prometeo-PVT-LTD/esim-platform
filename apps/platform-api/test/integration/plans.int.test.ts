@@ -139,6 +139,7 @@ describe("plans", () => {
         customDomain: false,
         apiAccess: false,
         status: "active",
+        isInternal: false,
         createdAt: expect.any(String) as string,
       };
       expect(reply.body).toEqual({ ...plan, id: expect.any(String) as string });
@@ -371,15 +372,8 @@ describe("plans", () => {
     });
 
     it("accepts the retired INTERNAL plan only when asked to", async () => {
-      const { id } = await prisma.subscriptionPlan.create({
-        data: {
-          code: "INTERNAL",
-          name: "Internal",
-          price: "0",
-          billingInterval: "monthly",
-          isolationTier: "dedicated_server",
-          status: "retired",
-        },
+      const { id } = await prisma.subscriptionPlan.findFirstOrThrow({
+        where: { isInternal: true },
       });
       const tenantId = await createTenant();
       await expect(copy(id, tenantId)).rejects.toThrow(PlanRetiredError);

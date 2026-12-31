@@ -87,7 +87,7 @@ and the office IP check, are in `../permissions/README.md`.
 
 ### The extra 2FA prompt
 
-`POST /auth/mfa { code }` (signed in, no permission needed) is for the 19 actions marked MFA,
+`POST /auth/mfa { code }` (signed in, no permission needed) is for the 20 actions marked MFA,
 which answer 403 `mfa_required` until a code is confirmed. A passkey works instead of the
 code: `POST /auth/mfa/passkey/options`, then `POST /auth/mfa/passkey { response }` (see
 "Passkeys").

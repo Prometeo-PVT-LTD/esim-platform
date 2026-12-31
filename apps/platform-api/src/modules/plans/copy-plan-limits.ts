@@ -1,6 +1,5 @@
 import type { Prisma } from "../../generated/prisma/client.js";
 import { isUuid } from "../../core/uuid.js";
-import { INTERNAL_PLAN_CODE } from "./internal-plan.js";
 import { PlansRepository } from "./plans.repository.js";
 
 export class PlanNotFoundError extends Error {
@@ -24,8 +23,8 @@ export interface CopyPlanLimitsInput {
   /** Stored as updated_at. A JavaScript date has whole milliseconds, as the tenant needs. */
   readonly now: Date;
   /**
-   * Accepts the plan INTERNAL although it is retired. Only for creating the platform's own
-   * tenant; never set it from what a form sends. Other retired plans are still refused.
+   * Accepts the internal plan although it is retired. Only for a staff member who holds
+   * plan.internal.assign; never set it from what a form sends. Other retired plans are still refused.
    */
   readonly allowInternalPlan?: boolean;
 }
@@ -41,8 +40,7 @@ export async function copyPlanLimits(
 ): Promise<void> {
   const plan = isUuid(planId) ? await new PlansRepository(tx).findForCopy(planId) : null;
   if (!plan) throw new PlanNotFoundError();
-  const allowed =
-    plan.status === "active" || (allowInternalPlan && plan.code === INTERNAL_PLAN_CODE);
+  const allowed = plan.status === "active" || (allowInternalPlan && plan.isInternal);
   if (!allowed) throw new PlanRetiredError();
 
   await tx.tenantLimit.create({

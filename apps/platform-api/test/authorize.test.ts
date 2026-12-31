@@ -18,8 +18,8 @@ const NOW = new Date("2026-12-29T10:00:00.000Z");
 const minutesAgo = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000);
 
 describe("permissions of each role", () => {
-  it("owner holds all 49", () => {
-    expect(held("owner").size).toBe(49);
+  it("owner holds all 50", () => {
+    expect(held("owner").size).toBe(50);
     for (const p of PERMISSIONS) expect(authorize(held("owner"), p.code, NOW, NOW)).toBe("allowed");
   });
 
@@ -59,8 +59,8 @@ describe("authorize", () => {
     expect(authorize(ALL, "tenant.view", null, NOW)).toBe("allowed");
   });
 
-  it("19 permissions need MFA", () => {
-    expect(PERMISSIONS.filter((p) => requiresMfa(p.code))).toHaveLength(19);
+  it("20 permissions need MFA", () => {
+    expect(PERMISSIONS.filter((p) => requiresMfa(p.code))).toHaveLength(20);
   });
 
   describe("a permission marked MFA", () => {

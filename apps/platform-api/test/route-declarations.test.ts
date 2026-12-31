@@ -21,6 +21,7 @@ import {
 const apiModule = ApiModule.forRoot({
   config: {} as PlatformConfig,
   secrets: {} as SecretStore,
+  workerCalls: null,
 });
 
 function describeAccess(route: ReturnType<typeof routesOf>[number]): string {
