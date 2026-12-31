@@ -33,6 +33,7 @@ describe("loadConfig", () => {
       ADMIN_ALLOWED_IPS: ["203.0.113.10"],
       ADMIN_APP_ORIGIN: ORIGIN,
       TRUSTED_PROXIES: [],
+      TENANT_BASE_DOMAIN: null,
     });
     expect(Object.isFrozen(config)).toBe(true);
     expect(Object.isFrozen(config.ADMIN_ALLOWED_IPS)).toBe(true);
@@ -45,6 +46,7 @@ describe("loadConfig", () => {
       "ADMIN_APP_ORIGIN",
       "APP_ENV",
       "PORT",
+      "TENANT_BASE_DOMAIN",
       "TRUSTED_PROXIES",
     ]);
   });
@@ -165,6 +167,25 @@ describe("loadConfig", () => {
         "ADMIN_APP_ORIGIN: must start with https:// in production",
       ]);
     });
+  });
+
+  describe("TENANT_BASE_DOMAIN", () => {
+    it.each(["localhost", "ourplatform.com"])("accepts %s", (domain) => {
+      const config = loadConfig({ ...PRODUCTION, TENANT_BASE_DOMAIN: ` ${domain} ` });
+      expect(config.TENANT_BASE_DOMAIN).toBe(domain);
+    });
+
+    it.each(["https://ourplatform.com", "ourplatform.com:80", "a b", "A.com", ".com", "a_b.com"])(
+      "refuses %j without repeating it",
+      (domain) => {
+        try {
+          loadConfig({ ...PRODUCTION, TENANT_BASE_DOMAIN: domain });
+          expect.unreachable();
+        } catch (error) {
+          expect((error as Error).message).toContain("TENANT_BASE_DOMAIN: must be");
+        }
+      },
+    );
   });
 
   describe("TRUSTED_PROXIES", () => {

@@ -4,7 +4,7 @@
 #
 #   sh scripts/dev-secrets.sh
 #
-# Needs Node (for the two Ed25519 keys) and openssl (for the encryption key and passwords). The two
+# Needs Node (for the two Ed25519 keys) and openssl (for the other keys and passwords). The two
 # database URL files are built from PLATFORM_DB_USER, PLATFORM_DB_PASSWORD and
 # PLATFORM_DB_NAME in the repo root .env, so set those first.
 #
@@ -60,7 +60,7 @@ encryption_key() {
   fi
 }
 
-# A random password: 32 bytes, hex.
+# A random password or key: 32 bytes, hex.
 password() {
   exists "$1" && return 0
   tmp="$1.tmp.$$"
@@ -124,6 +124,8 @@ database_url "$DIR/database_url" postgres 5432
 ed25519_key "$DIR/staff_jwt_signing_key.pem"
 ed25519_key "$DIR/support_token_signing_key.pem"
 encryption_key "$DIR/encryption_key"
+# The API proves itself with this key when it calls the worker. Used for nothing else.
+password "$DIR/worker_call_key"
 # The tenant database server (the "tenant-postgres" service). It takes the two passwords only
 # when its volume is empty, so a new password file also needs a new volume and a new URL file.
 password "$DIR/tenant_db_superuser_password"

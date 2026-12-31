@@ -15,6 +15,7 @@ import { TenantsModule } from "./modules/tenants/tenants.module.js";
 import { PlansModule } from "./modules/plans/plans.module.js";
 import { ProvisioningModule } from "./modules/provisioning/provisioning.module.js";
 import { StaffModule } from "./modules/staff/staff.module.js";
+import { WorkerCallsModule } from "./modules/worker-calls/worker-calls.module.js";
 
 /**
  * Everything the HTTP API loads. The settings are loaded once, before Nest starts.
@@ -31,6 +32,7 @@ export class ApiModule {
         SecretStoreModule.forRoot(settings.secrets),
         DatabaseModule,
         QueueModule.forSender(),
+        WorkerCallsModule.forRoot(settings.workerCalls),
         HealthModule,
         AuthModule,
         PermissionsModule,

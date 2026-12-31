@@ -77,6 +77,13 @@ export class SecretCleanup {
     const where = { id: tenantId };
     if (await this.prisma.tenant.findUnique({ where, select: { id: true } })) return null;
 
+    // Without a form for this tenant and slug, nothing shows that a form left it behind.
+    const form = await this.prisma.tenantFormSubmission.findUnique({
+      where: { tenantId },
+      select: { slug: true },
+    });
+    if (form?.slug !== slug) return null;
+
     // A slug has no dashes, so this cannot match another tenant's containers.
     const containers = await this.podman.containerNames();
     if (containers.some((container) => container.startsWith(`strata-${slug}-`))) return null;

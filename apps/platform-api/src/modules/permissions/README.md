@@ -1,6 +1,6 @@
 # Permissions
 
-Decides what each staff member may do. One permission = one action; the 49 codes and which
+Decides what each staff member may do. One permission = one action; the 50 codes and which
 of the 4 roles (owner, operator, support, billing) hold each one are in
 `permission-codes.ts`. The database is seeded with the same list by the migration
 `20261221000000_platform_permissions`, and an integration test keeps the two in step.
@@ -64,7 +64,9 @@ export class TenantsController {
 - **Each decorator also writes the Swagger docs:** the cookie, the 401, the 403 with the
   code's name, and `x-access` or `x-permission` and `x-requires-mfa` on the route.
 - **One route, one action, one code.** If a route seems to need two codes, it is two
-  actions: split it.
+  actions: split it. The one exception is `POST /tenants`: one form that creates the tenant and
+  its Yesim connection. It declares `tenant.create`, and its service checks the others with
+  `authorize()` before anything is saved, with the same answers and audit row as the guard.
 - **Scope is not covered here.** "May this person see *this* tenant or session?" (for
   example operators ending only their own break-glass sessions) is checked in the service,
   and the answer for something outside the person's scope is 404, not 403.
@@ -83,7 +85,7 @@ Test-only controllers need a declaration too (usually `@Public()`).
 
 ## Actions marked MFA
 
-19 codes need an extra 2FA prompt, such as `tenant.delete`, `tenant.suspend`,
+20 codes need an extra 2FA prompt, such as `tenant.delete`, `tenant.suspend`,
 `invoice.void`, `platform_user.create` and the four `platform_account.*` codes (your own
 password, 2FA app and passkeys). The list is `requiresMfa` in `permission-codes.ts`; the
 migration `20261230000000_account_security_mfa` marked the `platform_account.*` codes. The
@@ -159,7 +161,7 @@ UPDATE platform_user SET role_id = (SELECT id FROM platform_role WHERE code = 'o
 
 | File | What |
 |---|---|
-| `permission-codes.ts` | The 49 codes, their MFA marks and the roles that hold them |
+| `permission-codes.ts` | The 50 codes, their MFA marks and the roles that hold them |
 | `access.decorators.ts` | `@Public()`, `@SignedIn()`, `@RequirePermission()` |
 | `access.guard.ts` | The check before every route |
 | `authorize.ts` | The policy check and the 5-minute MFA rule |

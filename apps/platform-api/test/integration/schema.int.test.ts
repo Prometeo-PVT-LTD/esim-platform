@@ -20,6 +20,7 @@ const PLATFORM_TABLES = [
   "subscription_plan",
   "tenant",
   "tenant_deployment",
+  "tenant_form_submission",
   "tenant_limit",
   "tenant_subscription",
   "tenant_usage_snapshot",
@@ -60,7 +61,7 @@ async function createOwnerUser(): Promise<string> {
 }
 
 describe("platform database built from all migrations", () => {
-  it("has exactly the 19 platform tables", async () => {
+  it("has exactly the 20 platform tables", async () => {
     const { rows } = await client.query<{ table_name: string }>(
       `SELECT table_name FROM information_schema.tables
        WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
@@ -82,12 +83,12 @@ describe("platform database built from all migrations", () => {
     ]);
   });
 
-  it("seeds the 49 platform permission codes and 109 role permissions", async () => {
+  it("seeds the 50 platform permission codes and 110 role permissions", async () => {
     const { rows } = await client.query<{ permissions: string; links: string }>(
       `SELECT (SELECT count(*) FROM platform_permission) AS permissions,
               (SELECT count(*) FROM platform_role_permission) AS links`,
     );
-    expect(rows[0]).toEqual({ permissions: "49", links: "109" });
+    expect(rows[0]).toEqual({ permissions: "50", links: "110" });
   });
 
   it("gives new rows a UUID v7 primary key", async () => {
@@ -158,6 +159,66 @@ describe("rules enforced by the database", () => {
     });
   });
 
+  it("frees the slug of a cancelled tenant only when it was released", async () => {
+    await inRollback(async () => {
+      const ownerId = await createOwnerUser();
+      const insert = () =>
+        client.query(
+          `INSERT INTO tenant (name, slug, owner_name, owner_email, created_by)
+           VALUES ('Test', 'enigma', 'Owner', 'owner@example.com', $1)`,
+          [ownerId],
+        );
+      const refuses = async (work: () => Promise<unknown>, rule: RegExp) => {
+        await client.query("SAVEPOINT refused");
+        await expect(work()).rejects.toThrow(rule);
+        await client.query("ROLLBACK TO SAVEPOINT refused");
+      };
+      const release = () => client.query("UPDATE tenant SET slug_released_at = now()");
+
+      await insert();
+      await refuses(insert, /tenant_slug_key/);
+      await refuses(release, /tenant_slug_released_check/);
+      await client.query("UPDATE tenant SET status = 'cancelled'");
+      await refuses(insert, /tenant_slug_key/);
+      await release();
+      await insert();
+      await refuses(insert, /tenant_slug_key/);
+    });
+  });
+
+  it("has one internal plan, which stays retired", async () => {
+    const { rows } = await client.query(
+      `SELECT code, status, price::text, max_sub_resellers, max_esims, max_users,
+              max_package_templates, max_storage_gb, custom_branding, custom_domain, api_access
+       FROM subscription_plan WHERE is_internal`,
+    );
+    expect(rows).toEqual([
+      {
+        code: "INTERNAL",
+        status: "retired",
+        price: "0.000000",
+        max_sub_resellers: null,
+        max_esims: null,
+        max_users: null,
+        max_package_templates: null,
+        max_storage_gb: null,
+        custom_branding: true,
+        custom_domain: true,
+        api_access: true,
+      },
+    ]);
+    await expect(
+      client.query("UPDATE subscription_plan SET status = 'active' WHERE is_internal"),
+    ).rejects.toThrow(/subscription_plan_internal_check/);
+    await expect(
+      client.query(
+        `INSERT INTO subscription_plan
+           (code, name, price, billing_interval, isolation_tier, status, is_internal)
+         VALUES ('SECOND', 'Second', 0, 'monthly', 'dedicated_database', 'retired', true)`,
+      ),
+    ).rejects.toThrow(/subscription_plan_one_internal_key/);
+  });
+
   it("treats staff emails as unique regardless of capitals", async () => {
     await inRollback(async () => {
       await createOwnerUser();
@@ -186,7 +247,7 @@ describe("rules enforced by the database", () => {
         client.query(
           `INSERT INTO tenant_subscription (tenant_id, plan_id, status, starts_at, created_by)
            SELECT t.id, p.id, $1::subscription_status, now(), $2
-           FROM tenant t, subscription_plan p`,
+           FROM tenant t, subscription_plan p WHERE p.code = 'TEST'`,
           [status, ownerId],
         );
       await subscribe("active");

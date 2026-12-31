@@ -25,6 +25,7 @@ tenants. The API loads this module; the worker does not.
 
 A subscription without `price_override` reads the plan's current price. The task that adds
 subscriptions must copy the price when one starts, or a price change reaches old tenants.
+`POST /tenants` does.
 
 ## Copying the limits to a new tenant
 

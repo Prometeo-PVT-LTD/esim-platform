@@ -2,6 +2,7 @@ import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import ssh2 from "ssh2";
 import type { PlatformSecretFileName } from "../src/core/secrets/secret-store.js";
 import { loadSettings, type Settings } from "../src/core/startup.js";
 
@@ -16,6 +17,11 @@ export function newEd25519Pem(): string {
   return generateKeyPairSync("ed25519")
     .privateKey.export({ format: "pem", type: "pkcs8" })
     .toString();
+}
+
+/** A new private key in OpenSSH format, as staff would give for SFTP. Never stored. */
+export function newSshKey(): string {
+  return ssh2.utils.generateKeyPairSync("ed25519").private;
 }
 
 /** Made-up secret values. The keys are generated for each test run. */

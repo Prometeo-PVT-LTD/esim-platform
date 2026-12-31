@@ -10,6 +10,13 @@ import { openApi } from "../auth/auth.schemas.js";
 import { CurrentStaff, type StaffPrincipal } from "../auth/current-staff.js";
 import { RequirePermission } from "../permissions/access.decorators.js";
 import {
+  newTenantDocSchema,
+  type NewTenantForm,
+  newTenantResponseSchema,
+  newTenantSchema,
+} from "./new-tenant.schemas.js";
+import { NewTenantService } from "./new-tenant.service.js";
+import {
   TENANT_PAGE_DEFAULT,
   TENANT_PAGE_MAX,
   type TenantLimitsUpdate,
@@ -50,12 +57,13 @@ const SENT =
 const TENANT = { status: 200, schema: openApi(tenantResponseSchema) };
 const TENANT_ID = { name: "id", description: "The tenant's id (UUID)" };
 
-/** The companies that use the platform. Creating one is a provisioning workflow (P0-A09). */
+/** The companies that use the platform. */
 @ApiTags("tenants")
 @Controller("tenants")
 export class TenantsController {
   constructor(
     private readonly tenants: TenantsService,
+    private readonly newTenants: NewTenantService,
     private readonly clientIp: ClientIpResolver,
   ) {}
 
@@ -85,6 +93,34 @@ export class TenantsController {
   @ApiResponse(INVALID)
   list(@Query(new ZodQueryPipe(tenantListQuerySchema)) query: TenantListQuery) {
     return this.tenants.list(query);
+  }
+
+  @Post()
+  @RequirePermission("tenant.create")
+  @ApiOperation({
+    summary: "Create a tenant and start setting it up",
+    description:
+      "The new-tenant form. Send either sftpPassword or sftpKey. Also needs the permission yesim_connection.create (MFA). The internal plan also needs the permission plan.internal.assign (MFA); no other retired plan can be chosen. Some slugs are reserved. sftpHost must be on the public internet, and the port is always 22. The Yesim token and the SFTP login are stored by the worker and are never shown again. If anything fails, no tenant is created and the form can be sent again. Audited as tenant.create.",
+  })
+  @ApiBody({ schema: openApi(newTenantDocSchema) })
+  @ApiResponse({ status: 201, schema: openApi(newTenantResponseSchema) })
+  @ApiResponse(conflict("The slug is taken, or the plan is retired"))
+  @ApiResponse(INVALID)
+  @ApiResponse({
+    ...UNAVAILABLE,
+    description:
+      'The worker or the job queue cannot be reached, or new tenants are not set up on this server. No tenant was created: {"error":{"code":"unavailable"}}',
+  })
+  create(
+    @Body(new StrictBodyPipe(newTenantSchema)) body: NewTenantForm,
+    @CurrentStaff() staff: StaffPrincipal,
+    @Req() req: IncomingMessage,
+  ) {
+    const context = requestContextOf(req, this.clientIp);
+    return this.newTenants.create(body, staff, context.requestId, (action, tenantId, details) => ({
+      ...requestEvent(action, { type: "staff", userId: staff.userId }, context, details),
+      tenantId,
+    }));
   }
 
   @Get(":id")

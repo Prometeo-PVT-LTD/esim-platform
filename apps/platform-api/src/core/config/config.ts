@@ -22,6 +22,11 @@ export interface PlatformConfig {
    * admin app). Empty: the header is never trusted.
    */
   readonly TRUSTED_PROXIES: readonly string[];
+  /**
+   * The domain under which tenants get their address, <slug>.<domain>. Null: not set, so new
+   * tenants cannot be created.
+   */
+  readonly TENANT_BASE_DOMAIN: string | null;
 }
 
 /** Nest injection token for the PlatformConfig object. */
@@ -31,6 +36,11 @@ export const DEFAULT_PORT = 5000;
 
 const appEnvSchema = z.enum(["production", "development"]);
 const portSchema = z.coerce.number().int().min(1).max(65535);
+/** Lowercase, and short enough for the longest slug and a dot in front of it. */
+const baseDomainSchema = z
+  .hostname()
+  .max(253 - 33)
+  .regex(/^[a-z0-9.-]+$/);
 const ipOrRangeSchema = z.union([z.ipv4(), z.ipv6(), z.cidrv4(), z.cidrv6()]);
 
 /** Reads a comma-separated list of IP addresses and CIDR ranges. Empty gives []. */
@@ -120,6 +130,13 @@ export function loadConfig(env: NodeJS.ProcessEnv): PlatformConfig {
 
   const trustedProxies = ipList("TRUSTED_PROXIES", env.TRUSTED_PROXIES?.trim() ?? "", problems);
 
+  const tenantBaseDomain = env.TENANT_BASE_DOMAIN?.trim() || null;
+  if (tenantBaseDomain !== null && !baseDomainSchema.safeParse(tenantBaseDomain).success) {
+    problems.push(
+      "TENANT_BASE_DOMAIN: must be a domain in lowercase, e.g. ourplatform.com (no https:// or port)",
+    );
+  }
+
   if (problems.length > 0) throw new ConfigError(problems);
   return Object.freeze({
     APP_ENV: appEnv,
@@ -127,5 +144,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): PlatformConfig {
     ADMIN_ALLOWED_IPS: Object.freeze(allowedIps),
     ADMIN_APP_ORIGIN: adminAppOrigin,
     TRUSTED_PROXIES: Object.freeze(trustedProxies),
+    TENANT_BASE_DOMAIN: tenantBaseDomain,
   });
 }

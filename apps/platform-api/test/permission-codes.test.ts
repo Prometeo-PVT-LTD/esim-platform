@@ -16,6 +16,7 @@ const MFA_CODES = [
   "tenant.suspend",
   "tenant.resume",
   "tenant.delete",
+  "plan.internal.assign",
   "invoice.mark_paid",
   "invoice.void",
   "provisioning.resume",
@@ -30,8 +31,8 @@ const MFA_CODES = [
 describe("platform permission codes", () => {
   const codes = PERMISSIONS.map((p) => p.code);
 
-  it("has 49 codes and no duplicates", () => {
-    expect(codes).toHaveLength(49);
+  it("has 50 codes and no duplicates", () => {
+    expect(codes).toHaveLength(50);
     expect(new Set(codes).size).toBe(codes.length);
   });
 
@@ -41,13 +42,13 @@ describe("platform permission codes", () => {
     }
   });
 
-  it("marks exactly the 19 MFA codes", () => {
+  it("marks exactly the 20 MFA codes", () => {
     const mfa = PERMISSIONS.filter((p) => p.requiresMfa).map((p) => p.code);
     expect(mfa.sort()).toEqual([...MFA_CODES].sort());
   });
 
   it("gives each role the expected number of codes", () => {
-    expect(permissionCodesForRole("owner")).toHaveLength(49);
+    expect(permissionCodesForRole("owner")).toHaveLength(50);
     expect(permissionCodesForRole("operator")).toHaveLength(28);
     expect(permissionCodesForRole("support")).toHaveLength(12);
     expect(permissionCodesForRole("billing")).toHaveLength(20);

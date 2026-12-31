@@ -1,5 +1,10 @@
 import { ConfigError, loadConfig, type PlatformConfig } from "./config/config.js";
 import { type DeployConfig, DeployConfigError, loadDeployConfig } from "./config/deploy-config.js";
+import {
+  loadWorkerCallConfig,
+  type WorkerCallConfig,
+  WorkerCallConfigError,
+} from "./config/worker-call-config.js";
 import { FileSecretStore } from "./secrets/file-secret-store.js";
 import { type SecretStore, SecretsError } from "./secrets/secret-store.js";
 
@@ -7,6 +12,8 @@ import { type SecretStore, SecretsError } from "./secrets/secret-store.js";
 export interface Settings {
   readonly config: PlatformConfig;
   readonly secrets: SecretStore;
+  /** Null when calls from the API to the worker are not set up. */
+  readonly workerCalls: WorkerCallConfig | null;
 }
 
 /** The worker's settings: the shared ones, plus those for deploying tenants. */
@@ -27,6 +34,7 @@ export function loadSettings(env: NodeJS.ProcessEnv): Settings {
   const messages: string[] = [];
   let config: PlatformConfig | undefined;
   let secrets: SecretStore | undefined;
+  let workerCalls: WorkerCallConfig | null = null;
 
   try {
     config = loadConfig(env);
@@ -40,9 +48,17 @@ export function loadSettings(env: NodeJS.ProcessEnv): Settings {
     if (!(error instanceof SecretsError)) throw error;
     messages.push(error.message);
   }
+  try {
+    workerCalls = loadWorkerCallConfig(env);
+  } catch (error) {
+    if (!(error instanceof WorkerCallConfigError)) throw error;
+    messages.push(error.message);
+  }
 
-  if (!config || !secrets) throw new StartupSettingsError(messages.join("\n"));
-  return { config, secrets };
+  if (!config || !secrets || messages.length > 0) {
+    throw new StartupSettingsError(messages.join("\n"));
+  }
+  return { config, secrets, workerCalls };
 }
 
 /**

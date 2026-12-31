@@ -66,6 +66,8 @@ export const planResponseSchema = z.object({
   trialDays: z.int().nullable(),
   ...limitFields,
   status,
+  /** True only for the plan of the platform's own tenant. */
+  isInternal: z.boolean(),
   createdAt: z.iso.datetime(),
 });
 

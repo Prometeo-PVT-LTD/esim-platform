@@ -52,19 +52,16 @@ missing ones.
 
 ## Left for later tasks
 
-The first two are decided but not built. The full rules are in Development Reference 5.2.
-
-- **New-tenant form (P0-A09):** `platform-api` sends the Yesim token and SFTP login straight
-  to the worker over a private Unix socket that only those two share, with its own key
-  (`WORKER_CALL_KEY_FILE`). Only the worker writes them to Podman. The job is created after
-  the worker confirms, and it carries the names of secrets, never their values.
+- **New-tenant form (P0-A09):** the call that stores its secrets is built
+  (`src/modules/worker-calls`). The form itself is not: it creates the job after the worker
+  confirms, and the job carries the names of secrets, never their values.
 - **Pushing limits to a tenant (P0-A06):** runs as a worker job, because only the worker can
   read the tenant's service key.
 - **Restoring a backup:** the restore script must stop the worker, restore, and start the worker
   with `SECRET_CLEANUP_PAUSED=true` until someone confirms that the list of tenants is complete.
-- **A record of each started form (P0-A09):** save one in the database before its secrets are
-  stored, and let the clean-up delete only secrets that have one. Secrets that a restored
-  backup does not know about are then kept.
+- **A record of each started form (P0-A09):** the clean-up deletes only secrets that have one,
+  so secrets that a restored backup does not know about are kept. The form must save it before
+  it stores the secrets.
 - **The worker on a server:** it needs Podman's socket and must join `TENANT_NETWORK`, as in
   `infra/compose.yaml`. The two extra settings there (`label=disable` and `keep-id`) are for
   local use only, so a server needs its own way to give the worker the socket. Give it 60

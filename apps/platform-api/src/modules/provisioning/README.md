@@ -34,6 +34,27 @@ Built so far:
 - `workflow-steps.ts`: the step names of each job type. Only names, because the API creates the
   step rows but must not load the code that runs them. No workflow is listed yet.
 
+## Endpoints
+
+| Route | Permission | Audited as |
+|---|---|---|
+| `GET /provisioning-jobs/:id` | `provisioning.view` | |
+| `GET /tenants/:id/provisioning-jobs` (`limit`) | `provisioning.view` | |
+| `POST /provisioning-jobs/:id/resume` | `provisioning.resume` (MFA) | `provisioning.resume` |
+| `POST /provisioning-jobs/:id/cancel` | `provisioning.cancel` (MFA, owner only) | `provisioning.cancel` |
+
+- Resume and cancel only save the request and answer 202 at once. The worker does the work.
+- An unknown or badly formed id is 404. A job in the wrong state is 409, and the message says
+  what is possible. Without the queue the answer is 503, and nothing is changed.
+- When a resume and a cancel arrive together, the cancel always counts.
+- The answers show each step's error and output as they were saved. So the rules for steps
+  below are what keeps secrets out of them.
+
+**Cancel is not complete yet.** Nothing checks whether the tenant is already live, so a cancel
+could remove a tenant that is in use. The check belongs to the create-tenant workflow (step 2.1
+of P0-A09). Until then no workflow is listed, so there are no jobs to cancel. Do not list one
+without that check.
+
 ## How a job runs
 
 `JobRunner` handles a message by running the job from its first step that is not done. A
@@ -57,7 +78,8 @@ message holds only the job id; everything else is in `provisioning_job` and
 - **Stopping:** the worker finishes its current steps, for up to 45 seconds. A step that takes
   longer is told to stop and runs again later.
 - **Resume:** only from `failed` or `waiting_manual`. The job continues at the step where it
-  stopped, with fresh attempts.
+  stopped, with fresh attempts. Steps before it that a new Yesim token or SFTP login has reset
+  run first (`src/modules/tenants/README.md`).
 - **Cancel:** possible until the job has succeeded, also after it failed. The current step
   finishes first. Then the workflow's `cleanUp` runs as an extra last step, `clean_up`, and the
   job becomes `cancelled`. Steps that never ran become `skipped`. If the clean-up fails, the
@@ -79,5 +101,7 @@ message holds only the job id; everything else is in `provisioning_job` and
 - A workflow's `cleanUp` can run after any step, or before the first. It must remove only what
   this job made. A job that failed long ago can still be resumed or cancelled, so steps and
   clean-up must check that the tenant's current state still allows it.
+- A clean-up must look at what exists, not at the status of the steps: a new Yesim token or SFTP
+  login sets `deploy_runtime` back to `pending` while its containers are still there.
 - Add the step's name to `workflow-steps.ts` and its code to `PLATFORM_WORKFLOWS`. The worker
   does not start if the two differ.
