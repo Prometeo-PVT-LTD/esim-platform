@@ -17,48 +17,48 @@ import { ADMIN_ORIGIN, type AuthApp, startAuthApp } from "./auth-app.js";
 // unknown field names. The names of fields we know may stay.
 
 /** Made up. No part of it is a word that an answer could hold by chance. */
-const SECRET = "Zq7xW9kLm2VtR4";
-/** Nest cuts the text it quotes, so a part of the secret counts as a leak too. */
-const PARTS = Array.from({ length: SECRET.length - 3 }, (_, i) => SECRET.slice(i, i + 4));
+const MARKER = "purple-walrus-picnic";
+/** Nest cuts the text it quotes, so a part of the marker counts as a leak too. */
+const PARTS = Array.from({ length: MARKER.length - 3 }, (_, i) => MARKER.slice(i, i + 4));
 const leaksIn = (text: string) => PARTS.filter((part) => text.includes(part));
 
 const ID = "00000000-0000-4000-8000-000000000000";
 
-/** Errors that Nest or a library could send, each with the secret in its text. */
+/** Errors that Nest or a library could send, each with the marker in its text. */
 const FOREIGN_ERRORS: Record<string, { code: string; make: () => unknown }> = {
-  "401": { code: "unauthorized", make: () => new HttpException(SECRET, 401) },
-  "403": { code: "forbidden", make: () => new HttpException(SECRET, 403) },
-  "405": { code: "invalid_input", make: () => new HttpException(SECRET, 405) },
-  "408": { code: "invalid_input", make: () => new RequestTimeoutException(SECRET) },
+  "401": { code: "unauthorized", make: () => new HttpException(MARKER, 401) },
+  "403": { code: "forbidden", make: () => new HttpException(MARKER, 403) },
+  "405": { code: "invalid_input", make: () => new HttpException(MARKER, 405) },
+  "408": { code: "invalid_input", make: () => new RequestTimeoutException(MARKER) },
   "418": {
     code: "invalid_input",
-    make: () => new HttpException({ statusCode: 418, message: SECRET, error: "Teapot" }, 418),
+    make: () => new HttpException({ statusCode: 418, message: MARKER, error: "Teapot" }, 418),
   },
   "429": {
     code: "too_many_attempts",
-    make: () => new HttpException({ statusCode: 429, message: SECRET }, 429),
+    make: () => new HttpException({ statusCode: 429, message: MARKER }, 429),
   },
-  "502": { code: "internal_error", make: () => new HttpException(SECRET, 502) },
-  "503": { code: "unavailable", make: () => new HttpException(SECRET, 503) },
+  "502": { code: "internal_error", make: () => new HttpException(MARKER, 502) },
+  "503": { code: "unavailable", make: () => new HttpException(MARKER, 503) },
   // What a library throws (http-errors): not one of Nest's own error classes.
   "507": {
     code: "internal_error",
-    make: () => Object.assign(new Error(SECRET), { status: 507, statusCode: 507, expose: false }),
+    make: () => Object.assign(new Error(MARKER), { status: 507, statusCode: 507, expose: false }),
   },
   // Neither of our two shapes, although they look like them.
-  "400": { code: "invalid_input", make: () => new HttpException({ message: [SECRET] }, 400) },
+  "400": { code: "invalid_input", make: () => new HttpException({ message: [MARKER] }, 400) },
   "409": {
     code: "conflict",
-    make: () => new HttpException({ error: SECRET, message: SECRET, statusCode: 409 }, 409),
+    make: () => new HttpException({ error: MARKER, message: MARKER, statusCode: 409 }, 409),
   },
   "422": {
     code: "invalid_input",
-    make: () => new HttpException({ error: { message: SECRET } }, 422),
+    make: () => new HttpException({ error: { message: MARKER } }, 422),
   },
   "404": {
     code: "not_found",
     make: () =>
-      new HttpException({ error: { code: "x", message: "x" }, statusCode: 404, path: SECRET }, 404),
+      new HttpException({ error: { code: "x", message: "x" }, statusCode: 404, path: MARKER }, 404),
   },
 };
 
@@ -194,11 +194,11 @@ const ROUTES = [
 
 describe("a broken JSON body", () => {
   it.each(ROUTES)("%s route: 400 with a fixed text", async (_name, method, path) => {
-    expectFixed(await send(method, path, `{"password": ${SECRET}}`), 400, "invalid_input");
+    expectFixed(await send(method, path, `{"password": ${MARKER}}`), 400, "invalid_input");
   });
 });
 
-describe("an unknown field whose name is the secret", () => {
+describe("an unknown field whose name is the marker", () => {
   const UNKNOWN_FIELD = {
     error: {
       code: "invalid_input",
@@ -211,14 +211,14 @@ describe("an unknown field whose name is the secret", () => {
     ["tenant", "PATCH", `/tenants/${ID}`, {}],
     ["plan", "POST", "/plans", plan()],
   ])("%s route: 422 without the name", async (_name, method, path, body) => {
-    const answer = await send(method, path, JSON.stringify({ ...body, [SECRET]: 1 }));
+    const answer = await send(method, path, JSON.stringify({ ...body, [MARKER]: 1 }));
     expectNoLeak(answer);
     expect(answer.status).toBe(422);
     expect(answer.body).toEqual(UNKNOWN_FIELD);
   });
 
   it("staff route: ignored, and the name is not repeated", async () => {
-    const answer = await send("PATCH", `/staff/${ID}`, JSON.stringify({ [SECRET]: 1 }));
+    const answer = await send("PATCH", `/staff/${ID}`, JSON.stringify({ [MARKER]: 1 }));
     expectNoLeak(answer);
     expect(answer.status).toBe(422);
   });
@@ -227,13 +227,13 @@ describe("an unknown field whose name is the secret", () => {
     ["sign-in", "/auth/sign-in", { username: "made-up-nobody", password: "made-up" }],
     ["passkey", "/auth/sign-in/passkey/options", { mfaToken: "made-up" }],
   ])("%s route: ignored, so the sign-in fails as usual", async (_name, path, body) => {
-    const answer = await send("POST", path, JSON.stringify({ ...body, [SECRET]: 1 }));
+    const answer = await send("POST", path, JSON.stringify({ ...body, [MARKER]: 1 }));
     expectNoLeak(answer);
     expect([answer.status, answer.text]).toEqual([401, '{"message":"Sign-in failed"}']);
   });
 
   it("in the query: 422 without the name", async () => {
-    const answer = await send("GET", `/tenants?${SECRET}=1`);
+    const answer = await send("GET", `/tenants?${MARKER}=1`);
     expectNoLeak(answer);
     expect(answer.status).toBe(422);
     expect(answer.body).toMatchObject({
@@ -246,7 +246,7 @@ describe("a wrong value in a known field", () => {
   const problemsAt = (path: string) => [{ path, message: expect.any(String) as string }];
 
   it("sign-in route: 400 in the older shape, with the field's name", async () => {
-    const body = JSON.stringify({ username: [SECRET], password: "made-up" });
+    const body = JSON.stringify({ username: [MARKER], password: "made-up" });
     const answer = await send("POST", "/auth/sign-in", body);
     expectNoLeak(answer);
     expect(answer.status).toBe(400);
@@ -257,10 +257,10 @@ describe("a wrong value in a known field", () => {
   });
 
   it.each([
-    ["passkey", "POST", "/auth/sign-in/passkey/options", { mfaToken: [SECRET] }, "mfaToken"],
-    ["staff", "PATCH", `/staff/${ID}`, { email: SECRET }, "email"],
-    ["tenant", "PATCH", `/tenants/${ID}`, { ownerEmail: SECRET }, "ownerEmail"],
-    ["plan", "POST", "/plans", plan({ billingInterval: SECRET }), "billingInterval"],
+    ["passkey", "POST", "/auth/sign-in/passkey/options", { mfaToken: [MARKER] }, "mfaToken"],
+    ["staff", "PATCH", `/staff/${ID}`, { email: MARKER }, "email"],
+    ["tenant", "PATCH", `/tenants/${ID}`, { ownerEmail: MARKER }, "ownerEmail"],
+    ["plan", "POST", "/plans", plan({ billingInterval: MARKER }), "billingInterval"],
   ])("%s route: 422 with the field's name", async (_name, method, path, body, field) => {
     const answer = await send(method, path, JSON.stringify(body));
     expectNoLeak(answer);
@@ -298,26 +298,26 @@ describe("other parts of a request", () => {
     }
   });
 
-  it("a secret in the query of an unknown URL: 404 with a fixed text", async () => {
-    expectFixed(await send("GET", `/no-such-path?token=${SECRET}`), 404, "not_found");
+  it("a marker in the query of an unknown URL: 404 with a fixed text", async () => {
+    expectFixed(await send("GET", `/no-such-path?token=${MARKER}`), 404, "not_found");
   });
 
   it("an address that cannot be decoded: 400 with a fixed text", async () => {
-    expectFixed(await send("GET", `/plans/${SECRET}%E0%A4%A`), 400, "invalid_input");
+    expectFixed(await send("GET", `/plans/${MARKER}%E0%A4%A`), 400, "invalid_input");
   });
 
   it.each([
-    ["charset", { "content-type": `application/json; charset=${SECRET}` }],
-    ["encoding", { "content-encoding": SECRET }],
+    ["charset", { "content-type": `application/json; charset=${MARKER}` }],
+    ["encoding", { "content-encoding": MARKER }],
   ])("an unknown %s: 415 with a fixed text", async (_name, headers) => {
     const answer = await send("POST", "/plans", "{}", { headers });
     // Node or the parser may change the case of a header's value.
-    expect(answer.text.toLowerCase()).not.toContain(SECRET.toLowerCase());
+    expect(answer.text.toLowerCase()).not.toContain(MARKER.toLowerCase());
     expectFixed(answer, 415, "invalid_input");
   });
 
   it("a body that is too large: 413 with a fixed text", async () => {
-    const body = JSON.stringify({ name: SECRET.repeat(20_000) });
+    const body = JSON.stringify({ name: MARKER.repeat(20_000) });
     expectFixed(await send("POST", "/plans", body), 413, "invalid_input");
   });
 });
@@ -349,7 +349,7 @@ describe("an unexpected error", () => {
   class MadeUpError extends Error {}
 
   it("answers 500 with a fixed text, and logs the class, the request id and the frames", async () => {
-    const { answer, requestId } = await failWith(new MadeUpError(`Invalid value ${SECRET}`));
+    const { answer, requestId } = await failWith(new MadeUpError(`Invalid value ${MARKER}`));
     expectFixed(answer, 500, "internal_error");
     expect(logs.text).toContain("MadeUpError");
     expect(logs.text).toContain(requestId);
@@ -359,28 +359,28 @@ describe("an unexpected error", () => {
   it("logs the code when there is one, and none of the error's other data", async () => {
     const error = Object.assign(new MadeUpError("made-up"), {
       code: "P2010",
-      meta: { value: SECRET },
+      meta: { value: MARKER },
     });
     expectFixed((await failWith(error)).answer, 500, "internal_error");
     expect(logs.text).toContain("P2010");
   });
 
   it("does not log the message of its cause, at any depth", async () => {
-    const deepest = new Error(`deepest ${SECRET}`);
+    const deepest = new Error(`deepest ${MARKER}`);
     const cause = new Error("made-up", { cause: deepest });
     const { answer } = await failWith(new MadeUpError("made-up", { cause }));
     expectFixed(answer, 500, "internal_error");
   });
 
   it("does not take a line of the message for a stack frame", async () => {
-    const message = `first line\n    at ${SECRET} (/made/up.js:1:1)\nlast line ${SECRET}`;
+    const message = `first line\n    at ${MARKER} (/made/up.js:1:1)\nlast line ${MARKER}`;
     const { answer } = await failWith(new MadeUpError(message));
     expectFixed(answer, 500, "internal_error");
   });
 
   it("does not log a thrown value that is not an Error", async () => {
-    expectFixed((await failWith(SECRET)).answer, 500, "internal_error");
-    expectFixed((await failWith({ value: SECRET })).answer, 500, "internal_error");
+    expectFixed((await failWith(MARKER)).answer, 500, "internal_error");
+    expectFixed((await failWith({ value: MARKER })).answer, 500, "internal_error");
   });
 });
 
@@ -391,7 +391,7 @@ describe("our own errors stay exactly the same", () => {
   });
 
   it("401 for a failed sign-in", async () => {
-    const body = JSON.stringify({ username: "made-up-nobody", password: SECRET });
+    const body = JSON.stringify({ username: "made-up-nobody", password: MARKER });
     const answer = await send("POST", "/auth/sign-in", body, { jar: {} });
     expect([answer.status, answer.text]).toEqual([401, '{"message":"Sign-in failed"}']);
   });
@@ -405,7 +405,7 @@ describe("our own errors stay exactly the same", () => {
   });
 
   it("404 for a setup link that is not valid", async () => {
-    const answer = await send("GET", `/auth/setup/${SECRET}`);
+    const answer = await send("GET", `/auth/setup/${MARKER}`);
     expect([answer.status, answer.text]).toEqual([
       404,
       '{"message":"This setup link is not valid"}',
