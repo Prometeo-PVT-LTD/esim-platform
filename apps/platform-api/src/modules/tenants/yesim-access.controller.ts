@@ -32,7 +32,7 @@ const WRONG_STATE = error(
 const INVALID = error(422, 'A field is wrong or unknown: {"error":{"code":"invalid_input"}}');
 const UNAVAILABLE = error(
   503,
-  'The worker did not confirm that it was stored. Send it again: {"error":{"code":"unavailable"}}',
+  'The worker did not confirm that it was stored. Send it again; until then the job cannot be resumed: {"error":{"code":"unavailable"}}',
 );
 const TENANT_ID = { name: "id", description: "The tenant's id (UUID)" };
 const WHEN =
@@ -51,7 +51,7 @@ export class YesimAccessController {
   @RequirePermission("yesim_connection.token.rotate")
   @ApiOperation({
     summary: "Replace the Yesim token of a tenant that is not live yet",
-    description: `${WHEN} The resumed job checks the Yesim API and SFTP again, and makes the containers again if there are any. The token is stored by the worker and is never shown. Audited as yesim_connection.token.rotate.`,
+    description: `${WHEN} The resumed job checks the Yesim API and SFTP again, and makes the containers again if there are any. The token is stored by the worker and is never shown. Audited as yesim_connection.token.rotate_requested and yesim_connection.token.rotate_done.`,
   })
   @ApiParam(TENANT_ID)
   @ApiBody({ schema: openApi(yesimTokenSchema) })
@@ -73,7 +73,7 @@ export class YesimAccessController {
   @RequirePermission("yesim_connection.cdr_access.update")
   @ApiOperation({
     summary: "Replace the SFTP login of a tenant that is not live yet",
-    description: `${WHEN} Send the whole login, with either sftpPassword or sftpKey; the one that was stored before is removed. The resumed job checks SFTP again, and makes the containers again if there are any. The saved host key stays, also for another host. To accept another one, confirm it with Yesim and send its exact fingerprint as sftpHostKeyFingerprint. Audited as yesim_connection.cdr_access.update, with the old and new fingerprint.`,
+    description: `${WHEN} Send the whole login, with either sftpPassword or sftpKey; the one that was stored before is removed. The resumed job checks SFTP again, and makes the containers again if there are any. The saved host key stays, also for another host. To accept another one, confirm it with Yesim and send its exact fingerprint as sftpHostKeyFingerprint. Before the first connection it is saved as the expected one. Audited as yesim_connection.cdr_access.update_requested and yesim_connection.cdr_access.update_done, with the old and new fingerprint.`,
   })
   @ApiParam(TENANT_ID)
   @ApiBody({ schema: openApi(sftpLoginDocSchema) })

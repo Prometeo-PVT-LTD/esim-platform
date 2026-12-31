@@ -10,8 +10,8 @@ the folder `worker/`.
 | `GET /tenants` (`status`, `search`, `limit`, `cursor`) | `tenant.view` | |
 | `GET /tenants/:id` | `tenant.view` | |
 | `POST /tenants` | `tenant.create` and `yesim_connection.create` (both MFA); the internal plan also `plan.internal.assign` (MFA) | `tenant.create`, `provisioning.start` |
-| `PUT /tenants/:id/yesim-token` | `yesim_connection.token.rotate` (MFA) | `yesim_connection.token.rotate` |
-| `PUT /tenants/:id/sftp-login` | `yesim_connection.cdr_access.update` (MFA) | `yesim_connection.cdr_access.update` |
+| `PUT /tenants/:id/yesim-token` | `yesim_connection.token.rotate` (MFA) | `yesim_connection.token.rotate_requested`, `…_done` |
+| `PUT /tenants/:id/sftp-login` | `yesim_connection.cdr_access.update` (MFA) | `yesim_connection.cdr_access.update_requested`, `…_done` |
 | `PATCH /tenants/:id` | `tenant.update` | `tenant.update` |
 | `PATCH /tenants/:id/limits` | `tenant_limit.update` | `limit.update` |
 | `POST /tenants/:id/suspend` | `tenant.suspend` (MFA) | `tenant.suspend` |
@@ -71,20 +71,30 @@ When a check of the create job shows that one of them is wrong, staff send a new
 
 - **Only while the create job is `failed` or `waiting_manual`**, no cancel is requested, the
   tenant never went live and `go_live_requested_at` is empty. Otherwise 409, with the reason.
-- **Two transactions, each with the job locked.** The first resets the steps that must run again.
-  The second checks everything once more, lets the worker store the secret, then saves the rest
-  and the audit row. If the job ran in between, the answer is 409 and nothing is stored.
+- **Two transactions, each with the job locked:**
+  1. `requested`: reset the steps that must run again, set `token_change_pending_at` or
+     `sftp_login_change_pending_at`, write the first audit row.
+  2. `done`: check everything once more, let the worker store the secret, save the new details,
+     clear that column, write the second audit row.
+- **While either column is set, resume answers 409** and says which one to send again. So after a
+  crash or a 503 the job never runs with a secret that does not fit the saved details. Sending the
+  same kind again finishes it; the other kind does not.
+- **Cancel stays possible.** If its clean-up fails, resume tries that again, also while a column
+  is set: nothing else could.
+- **Two of the same kind at once:** the later request wins. The other one answers 409 and stores
+  nothing, unless it had already finished.
 
 | New | Runs again |
 |---|---|
 | Yesim token | `verify_yesim_api`, `verify_sftp`, and `deploy_runtime` if it had started |
 | SFTP login | `verify_sftp`, and `deploy_runtime` if it had started |
 
-- **After a crash or a 503** the job can be resumed, but it is not certain which secret is stored.
-  So send it again before resuming. The steps check whatever is there.
 - **Host key:** the saved fingerprint stays, also for another host, and a server with another key
   is refused. To accept a new key, confirm it with Yesim and send its exact fingerprint as
-  `sftpHostKeyFingerprint`. The audit row has the old and the new one (`hostFingerprint`).
+  `sftpHostKeyFingerprint`. The `done` row has the old and the new one (`hostFingerprint`).
+- **Before the first connection** a fingerprint that is sent is saved as the expected one. If the
+  server then shows another, the job waits for a person and both are audited. If none is sent,
+  the key of the first successful connection is saved (`verify_sftp`, step 2.3).
 - After a change between a password and a key, only the new one is left in Podman.
 
 ## Limits, suspend and resume

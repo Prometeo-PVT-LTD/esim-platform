@@ -55,6 +55,15 @@ ALTER TABLE "yesim_connection" ADD CONSTRAINT "yesim_connection_host_key_format_
   CHECK (sftp_host_key_fingerprint ~ '^SHA256:[A-Za-z0-9+/]{43}$');
 
 -- ---------------------------------------------------------------------------
+-- yesim_connection: replacements of the token or the SFTP login that are not finished
+-- ---------------------------------------------------------------------------
+
+-- Each is set before the worker stores the new secret, and cleared when everything is saved.
+-- While one is set, the job cannot be resumed: the stored secret may not fit the saved details.
+ALTER TABLE "yesim_connection" ADD COLUMN "token_change_pending_at" TIMESTAMPTZ(6);
+ALTER TABLE "yesim_connection" ADD COLUMN "sftp_login_change_pending_at" TIMESTAMPTZ(6);
+
+-- ---------------------------------------------------------------------------
 -- subscription_plan: the internal plan of the platform's own tenant
 -- ---------------------------------------------------------------------------
 

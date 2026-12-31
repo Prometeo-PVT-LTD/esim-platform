@@ -114,7 +114,7 @@ export class ProvisioningController {
   @RequirePermission("provisioning.resume")
   @ApiOperation({
     summary: "Resume a job that failed or waits for a person",
-    description: `Continues at the step where the job stopped, with fresh attempts. If its clean-up failed, the clean-up is tried again. ${LATER} Audited as provisioning.resume.`,
+    description: `Continues at the step where the job stopped, with fresh attempts. If its clean-up failed, the clean-up is tried again. Refused (409) while a replacement of the Yesim token or the SFTP login is unfinished. ${LATER} Audited as provisioning.resume.`,
   })
   @ApiParam(JOB_ID)
   @ApiResponse(ACCEPTED)

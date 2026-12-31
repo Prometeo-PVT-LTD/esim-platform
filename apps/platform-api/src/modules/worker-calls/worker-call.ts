@@ -16,6 +16,14 @@ export interface FormSecretRequest {
   readonly value: string;
 }
 
+/**
+ * The name the worker gives this secret. For the API, which must not load the secrets module:
+ * a test checks that both make the same name.
+ */
+export function formSecretName(slug: string, purpose: FormPurpose): string {
+  return `strata-${slug}-${purpose}`;
+}
+
 export const formSecretResultSchema = z.strictObject({
   /** The secret's name, for example "strata-demo-yesim-token". */
   name: z.string(),

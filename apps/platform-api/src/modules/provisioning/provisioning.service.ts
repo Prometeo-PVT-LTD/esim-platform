@@ -104,6 +104,12 @@ export class ProvisioningService {
       if ((job.status !== "failed" && job.status !== "waiting_manual") || !job.currentStep) {
         throw new JobStateError(whyNotResumed(job));
       }
+      // Not when it is being cancelled: only resume can try a failed clean-up again, and the
+      // clean-up does not use these secrets.
+      if (!job.cancelRequestedAt) {
+        const unfinished = unfinishedText(await jobs.unfinishedReplacements(job.tenantId));
+        if (unfinished) throw new JobStateError(unfinished);
+      }
       await oneActiveJob(() => jobs.requeueJob(job.id));
       if (!(await jobs.resetStep(job.id, job.currentStep))) {
         throw new JobStateError("This job cannot be resumed. It can only be cancelled");
@@ -181,6 +187,12 @@ export class ProvisioningService {
 function finishedText(status: "succeeded" | "cancelled"): string {
   const what = status === "succeeded" ? "has succeeded" : "was cancelled";
   return `This job ${what}, so it can no longer be resumed or cancelled`;
+}
+
+function unfinishedText({ token, sftpLogin }: { token: boolean; sftpLogin: boolean }) {
+  const kinds = [token && "the Yesim token", sftpLogin && "the SFTP login"].filter(Boolean);
+  if (kinds.length === 0) return null;
+  return `A login replacement is unfinished; send it again: ${kinds.join(" and ")}`;
 }
 
 function whyNotResumed({ status, cancelRequestedAt }: LockedJob): string {

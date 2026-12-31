@@ -17,8 +17,10 @@ import {
   VERIFY_SFTP_STEP,
   VERIFY_YESIM_API_STEP,
 } from "../provisioning/workflow-steps.js";
+import type { FormPurpose } from "../secrets/secret-names.js";
+import { formSecretName } from "../worker-calls/worker-call.js";
 import { WorkerCallClient, WorkerCallError } from "../worker-calls/worker-call-client.js";
-import { TENANT_MESSAGES } from "./tenants.service.js";
+import { nextUpdatedAt, TENANT_MESSAGES } from "./tenants.service.js";
 import type { SftpLoginForm, YesimTokenForm } from "./yesim-access.schemas.js";
 
 export const YESIM_ACCESS_MESSAGES = {
@@ -30,21 +32,33 @@ export const YESIM_ACCESS_MESSAGES = {
     "The job that sets up this tenant is being cancelled, so nothing can be replaced",
   notStopped:
     "The job that sets up this tenant is not stopped. Wait until it has failed or waits for a person",
-  resumed:
-    "The job was resumed in the meantime, so nothing was replaced. Wait until it stops again",
+  newerRequest: "Another request to replace this arrived later, so this one was not stored",
   conflict: "The secrets with this slug belong to another tenant, so nothing was replaced",
   notSetUp: "Secrets cannot be stored on this server yet. Nothing was replaced",
-  notConfirmed: "It is not certain that this was stored. Send it again before you resume the job",
+  notConfirmed:
+    "It is not certain that this was stored. Send it again: until then the job cannot be resumed",
 } as const;
 
 /** One call to the worker of 10 seconds, and as long again behind another request. */
 const TRANSACTION = { timeout: 30_000, maxWait: 10_000 };
 
+type ReplacementAction = "yesim_connection.token.rotate" | "yesim_connection.cdr_access.update";
+
 export type YesimAccessAuditEvent = (
-  action: "yesim_connection.token.rotate" | "yesim_connection.cdr_access.update",
+  action: `${ReplacementAction}_${"requested" | "done"}`,
   tenantId: string,
   details: AuditDetails,
 ) => AuditEventInput;
+
+const CONNECTION_COLUMNS = {
+  cdrHost: true,
+  sftpUsername: true,
+  cdrSecretRef: true,
+  sftpHostKeyFingerprint: true,
+  tokenChangePendingAt: true,
+  sftpLoginChangePendingAt: true,
+} as const satisfies Prisma.YesimConnectionSelect;
+type Connection = Prisma.YesimConnectionGetPayload<{ select: typeof CONNECTION_COLUMNS }>;
 
 /** The request that asked for it. */
 interface Call {
@@ -57,22 +71,31 @@ interface StoppedTenant {
   readonly id: string;
   readonly slug: string;
   readonly jobId: string;
-  readonly connection: {
-    readonly cdrHost: string | null;
-    readonly sftpUsername: string | null;
-    readonly cdrSecretRef: string | null;
-    readonly sftpHostKeyFingerprint: string | null;
-  };
+  readonly connection: Connection;
+}
+
+/** What differs between the two kinds. */
+interface Replacement {
+  readonly action: ReplacementAction;
+  /** The column that is set until this replacement is finished. */
+  readonly pending: "tokenChangePendingAt" | "sftpLoginChangePendingAt";
+  readonly verifySteps: readonly string[];
+  readonly purpose: FormPurpose;
+  readonly value: string;
+  /** What is saved once the worker has stored the secret under this name. */
+  readonly changes: (before: Connection, name: string) => Prisma.YesimConnectionUpdateInput;
 }
 
 /**
  * Replaces the Yesim token or the SFTP login of a tenant whose create job is stopped. The
  * endpoints check the permissions. Two transactions, each with the job locked:
  *
- * 1. Reset the steps that must check and use the new secret.
- * 2. Let the worker store the secret, then save the rest and the audit row.
+ * 1. "requested": reset the steps that must check and use the new secret, and mark the
+ *    connection. While the mark is there, the job cannot be resumed.
+ * 2. "done": let the worker store the secret, save the rest and remove the mark.
  *
- * So a crash can cause an extra check, but a new secret is never used without its check.
+ * So after a crash the job never runs with a secret that does not fit the saved details. Sending
+ * the same kind again finishes it.
  */
 @Injectable()
 export class YesimAccessService {
@@ -85,79 +108,84 @@ export class YesimAccessService {
   ) {}
 
   async replaceToken(tenantId: string, { yesimToken }: YesimTokenForm, call: Call) {
-    const steps = [VERIFY_YESIM_API_STEP, VERIFY_SFTP_STEP];
-    return this.#replace(tenantId, steps, call, async (_tx, tenant, stepsReset) => {
-      const { name, result } = await this.worker.storeFormSecret(
-        { tenantId: tenant.id, slug: tenant.slug, purpose: "yesim-token", value: yesimToken },
-        call.requestId,
-      );
-      return call.event("yesim_connection.token.rotate", tenant.id, {
-        jobId: tenant.jobId,
-        stepsReset,
-        stored: { name, result },
-      });
+    return this.#replace(tenantId, call, {
+      action: "yesim_connection.token.rotate",
+      pending: "tokenChangePendingAt",
+      verifySteps: [VERIFY_YESIM_API_STEP, VERIFY_SFTP_STEP],
+      purpose: "yesim-token",
+      value: yesimToken,
+      changes: () => ({}),
     });
   }
 
   async replaceSftpLogin(tenantId: string, form: SftpLoginForm, call: Call) {
     const { sftpHost, sftpUsername, sftpPassword, sftpKey, sftpHostKeyFingerprint } = form;
-    return this.#replace(tenantId, [VERIFY_SFTP_STEP], call, async (tx, tenant, stepsReset) => {
-      const { id, slug, jobId, connection } = tenant;
-      const { name, result, removed } = await this.worker.storeFormSecret(
-        sftpKey === undefined
-          ? { tenantId: id, slug, purpose: "sftp-password", value: sftpPassword! }
-          : { tenantId: id, slug, purpose: "sftp-key", value: sftpKey },
-        call.requestId,
-      );
-      const after = {
+    return this.#replace(tenantId, call, {
+      action: "yesim_connection.cdr_access.update",
+      pending: "sftpLoginChangePendingAt",
+      verifySteps: [VERIFY_SFTP_STEP],
+      ...(sftpKey === undefined
+        ? { purpose: "sftp-password", value: sftpPassword! }
+        : { purpose: "sftp-key", value: sftpKey }),
+      changes: (before, name) => ({
         cdrHost: sftpHost,
         sftpUsername,
         cdrSecretRef: name,
-        sftpHostKeyFingerprint: sftpHostKeyFingerprint ?? connection.sftpHostKeyFingerprint,
-      };
-      await tx.yesimConnection.update({ where: { tenantId: id }, data: after });
-      return call.event("yesim_connection.cdr_access.update", id, {
-        jobId,
-        stepsReset,
-        before: auditView(connection),
-        after: auditView(after),
-        stored: { name, result, removed },
-      });
+        sftpHostKeyFingerprint: sftpHostKeyFingerprint ?? before.sftpHostKeyFingerprint,
+      }),
     });
   }
 
   async #replace(
     tenantId: string,
-    verifySteps: readonly string[],
-    { requestId }: Call,
-    store: (
-      tx: Prisma.TransactionClient,
-      tenant: StoppedTenant,
-      stepsReset: string[],
-    ) => Promise<AuditEventInput>,
+    call: Call,
+    { action, pending, verifySteps, purpose, value, changes }: Replacement,
   ): Promise<{ provisioningJobId: string }> {
     if (!isUuid(tenantId)) throw notFound();
     if (!this.worker.isSetUp) throw unavailable(YESIM_ACCESS_MESSAGES.notSetUp);
-    // Containers keep the old value of a secret, so they must be made again.
-    const steps = [...verifySteps, DEPLOY_RUNTIME_STEP];
     try {
-      const stepsReset = await this.prisma.$transaction(async (tx) => {
-        const { jobId } = await this.#lockStopped(tx, tenantId);
-        return new ProvisioningRepository(tx).resetStarted(jobId, steps);
+      const mark = await this.prisma.$transaction(async (tx) => {
+        const { slug, jobId, connection } = await this.#lockStopped(tx, tenantId);
+        // Containers keep the old value of a secret, so they must be made again.
+        const steps = [...verifySteps, DEPLOY_RUNTIME_STEP];
+        const stepsReset = await new ProvisioningRepository(tx).resetStarted(jobId, steps);
+        // The real time and always later than the one before, so each request has its own.
+        const mark = nextUpdatedAt(connection[pending] ?? new Date(0), new Date());
+        await tx.yesimConnection.update({ where: { tenantId }, data: { [pending]: mark } });
+        const name = formSecretName(slug, purpose);
+        const details = { jobId, name, stepsReset };
+        await this.audit.append(tx, call.event(`${action}_requested`, tenantId, details));
+        return mark;
       }, TRANSACTION);
 
       return await this.prisma.$transaction(async (tx) => {
-        const tenant = await this.#lockStopped(tx, tenantId);
-        // It ran and stopped again: these steps may have checked the old secret.
-        if (await new ProvisioningRepository(tx).anyStarted(tenant.jobId, steps)) {
-          throw conflict(YESIM_ACCESS_MESSAGES.resumed);
+        const { slug, jobId, connection } = await this.#lockStopped(tx, tenantId);
+        // Only the newest request may store its secret, because only its mark is still there.
+        // While a mark is there the job cannot be resumed, so the steps are still reset.
+        if (connection[pending]?.getTime() !== mark.getTime()) {
+          throw conflict(YESIM_ACCESS_MESSAGES.newerRequest);
         }
-        // The audit row comes last: the worker may have to write one of its own first.
-        await this.audit.append(tx, await store(tx, tenant, stepsReset));
-        return { provisioningJobId: tenant.jobId };
+        // Before the audit row: the worker may have to write one of its own first.
+        const { name, result, removed } = await this.worker.storeFormSecret(
+          { tenantId, slug, purpose, value },
+          call.requestId,
+        );
+        const data = { ...changes(connection, name), [pending]: null };
+        const after = await tx.yesimConnection.update({
+          where: { tenantId },
+          data,
+          select: CONNECTION_COLUMNS,
+        });
+        const views =
+          purpose === "yesim-token"
+            ? {}
+            : { before: auditView(connection), after: auditView(after) };
+        const details = { jobId, name, result, removed, ...views };
+        await this.audit.append(tx, call.event(`${action}_done`, tenantId, details));
+        return { provisioningJobId: jobId };
       }, TRANSACTION);
     } catch (error) {
-      throw this.#answerFor(error, requestId);
+      throw this.#answerFor(error, call.requestId);
     }
   }
 
@@ -174,14 +202,7 @@ export class YesimAccessService {
         status: true,
         deletedAt: true,
         deployment: { select: { provisionedAt: true, goLiveRequestedAt: true } },
-        yesimConnection: {
-          select: {
-            cdrHost: true,
-            sftpUsername: true,
-            cdrSecretRef: true,
-            sftpHostKeyFingerprint: true,
-          },
-        },
+        yesimConnection: { select: CONNECTION_COLUMNS },
       },
     });
     if (!tenant) throw notFound();
@@ -218,7 +239,7 @@ export class YesimAccessService {
 }
 
 /** The audit log hides every field with "key" or "secret" in its name, so these have others. */
-function auditView(connection: StoppedTenant["connection"]) {
+function auditView(connection: Connection) {
   return {
     sftpHost: connection.cdrHost,
     sftpUsername: connection.sftpUsername,

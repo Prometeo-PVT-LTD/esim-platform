@@ -15,7 +15,10 @@ import { JobRunner } from "../../src/modules/provisioning/job-runner.js";
 import { PodmanTenantSecrets } from "../../src/modules/secrets/podman-secret-store.js";
 import { TENANT_MESSAGES } from "../../src/modules/tenants/tenants.service.js";
 import { YESIM_ACCESS_MESSAGES } from "../../src/modules/tenants/yesim-access.service.js";
-import { WorkerCallClient } from "../../src/modules/worker-calls/worker-call-client.js";
+import {
+  WorkerCallClient,
+  WorkerCallError,
+} from "../../src/modules/worker-calls/worker-call-client.js";
 import { FormSecretWriter } from "../../src/modules/worker-calls/worker/form-secret-writer.js";
 import { WorkerCallServer } from "../../src/modules/worker-calls/worker/worker-call-server.js";
 import { FakePodman } from "../fake-podman.js";
@@ -236,6 +239,8 @@ describe("replacing the Yesim token and the SFTP login", () => {
     requestId?: string,
   ) => send("PUT", `/tenants/${tenant.id}/sftp-login`, newLogin(changes), as, requestId);
   const resume = (tenant: Made) => send("POST", `/provisioning-jobs/${tenant.jobId}/resume`);
+  const cancel = (tenant: Made) =>
+    send("POST", `/provisioning-jobs/${tenant.jobId}/cancel`, undefined, "owner");
 
   const secretOf = ({ slug }: Made, purpose: string) =>
     podman.readSecretValue(`strata-${slug}-${purpose}`);
@@ -253,8 +258,25 @@ describe("replacing the Yesim token and the SFTP login", () => {
         cdrSecretRef: true,
         tokenSecretRef: true,
         sftpHostKeyFingerprint: true,
+        tokenChangePendingAt: true,
+        sftpLoginChangePendingAt: true,
       },
     });
+  /** Which replacements are marked as unfinished. */
+  const pendingOf = async (tenant: Made) => {
+    const { tokenChangePendingAt, sftpLoginChangePendingAt } = await connectionOf(tenant);
+    return [tokenChangePendingAt && "token", sftpLoginChangePendingAt && "login"].filter(Boolean);
+  };
+  const actionsOf = async (requestId: string) =>
+    (await auditOf(requestId)).map((event) => event.action.replace("yesim_connection.", ""));
+  const UNFINISHED = "A login replacement is unfinished; send it again: ";
+  const expectResumeRefused = async (tenant: Made, kind: string) => {
+    const before = await stateOf(tenant);
+    const reply = await resume(tenant);
+    expect(reply.status).toBe(409);
+    expect(errorOf(reply)).toEqual({ code: "conflict", message: UNFINISHED + kind });
+    expect(await stateOf(tenant)).toEqual(before);
+  };
   const statusesOf = async ({ jobId }: Made) => {
     const job = await prisma.provisioningJob.findUniqueOrThrow({
       where: { id: jobId },
@@ -327,18 +349,26 @@ describe("replacing the Yesim token and the SFTP login", () => {
         "pending 0",
         "pending 0",
       ]);
-      const [event, ...others] = await auditOf(requestId);
-      expect(others).toEqual([]);
-      expect(event).toMatchObject({
-        action: "yesim_connection.token.rotate",
-        platformUserId: staff.operator.id,
-        tenantId: tenant.id,
-        details: {
-          jobId: tenant.jobId,
-          stepsReset: ["verify_yesim_api", "verify_sftp"],
-          stored: { name: `strata-${tenant.slug}-yesim-token`, result: "replaced" },
+      const name = `strata-${tenant.slug}-yesim-token`;
+      const who = { platformUserId: staff.operator.id, tenantId: tenant.id, requestId };
+      const events = await auditOf(requestId);
+      expect(events).toMatchObject([
+        {
+          ...who,
+          action: "yesim_connection.token.rotate_requested",
+          details: {
+            jobId: tenant.jobId,
+            name,
+            stepsReset: ["verify_yesim_api", "verify_sftp"],
+          },
         },
-      });
+        {
+          ...who,
+          action: "yesim_connection.token.rotate_done",
+          details: { jobId: tenant.jobId, name, result: "replaced" },
+        },
+      ]);
+      expect(await pendingOf(tenant)).toEqual([]);
     });
   });
 
@@ -364,14 +394,22 @@ describe("replacing the Yesim token and the SFTP login", () => {
       });
       expect(await secretOf(tenant, "sftp-password")).toBe(values.newPassword);
       expect(await secretOf(tenant, "yesim-token")).toBe(values.oldToken);
+      const name = `strata-${tenant.slug}-sftp-password`;
+      const who = { platformUserId: staff.owner.id, tenantId: tenant.id, requestId };
+      expect(await pendingOf(tenant)).toEqual([]);
       expect(await auditOf(requestId)).toMatchObject([
         {
-          action: "yesim_connection.cdr_access.update",
-          platformUserId: staff.owner.id,
-          tenantId: tenant.id,
+          ...who,
+          action: "yesim_connection.cdr_access.update_requested",
+          details: { jobId: tenant.jobId, name, stepsReset: ["verify_sftp"] },
+        },
+        {
+          ...who,
+          action: "yesim_connection.cdr_access.update_done",
           details: {
             jobId: tenant.jobId,
-            stepsReset: ["verify_sftp"],
+            name,
+            result: "replaced",
             before: {
               sftpHost: "old.example.com",
               sftpUsername: "old",
@@ -394,12 +432,10 @@ describe("replacing the Yesim token and the SFTP login", () => {
       expect((await login(tenant, {}, "operator", requestId)).status).toBe(200);
       expect(purposesOf(tenant)).toEqual(["sftp-password", "yesim-token"]);
       expect((await connectionOf(tenant)).cdrSecretRef).toBe(`strata-${tenant.slug}-sftp-password`);
-      expect((await auditOf(requestId))[0]!.details).toMatchObject({
-        stored: {
-          name: `strata-${tenant.slug}-sftp-password`,
-          result: "created",
-          removed: `strata-${tenant.slug}-sftp-key`,
-        },
+      expect((await auditOf(requestId))[1]!.details).toMatchObject({
+        name: `strata-${tenant.slug}-sftp-password`,
+        result: "created",
+        removed: `strata-${tenant.slug}-sftp-key`,
       });
     });
 
@@ -414,8 +450,26 @@ describe("replacing the Yesim token and the SFTP login", () => {
       );
       expect(reply.status).toBe(200);
       expect((await connectionOf(tenant)).sftpHostKeyFingerprint).toBe(NEW_PRINT);
-      expect((await auditOf(requestId))[0]!.details).toMatchObject({
+      expect((await auditOf(requestId))[1]!.details).toMatchObject({
         before: { hostFingerprint: OLD_PRINT },
+        after: { hostFingerprint: NEW_PRINT },
+      });
+    });
+
+    it("before the first connection: a fingerprint is saved if one is sent", async () => {
+      const tenant = await stoppedTenant();
+      await prisma.yesimConnection.update({
+        where: { tenantId: tenant.id },
+        data: { sftpHostKeyFingerprint: null },
+      });
+      expect((await login(tenant)).status).toBe(200);
+      expect((await connectionOf(tenant)).sftpHostKeyFingerprint).toBeNull();
+      const requestId = newRequestId();
+      const change = { sftpHostKeyFingerprint: NEW_PRINT };
+      expect((await login(tenant, change, "operator", requestId)).status).toBe(200);
+      expect((await connectionOf(tenant)).sftpHostKeyFingerprint).toBe(NEW_PRINT);
+      expect((await auditOf(requestId))[1]!.details).toMatchObject({
+        before: { hostFingerprint: null },
         after: { hostFingerprint: NEW_PRINT },
       });
     });
@@ -624,49 +678,49 @@ describe("replacing the Yesim token and the SFTP login", () => {
       expect(await secretOf(tenant, "sftp-password")).toBe(values.oldPassword);
     });
 
-    /** Does this after the first part is saved, and before the second begins. */
-    function betweenTheParts(work: () => Promise<unknown>) {
-      const transaction = prisma.$transaction.bind(prisma) as (
-        ...args: unknown[]
-      ) => Promise<unknown>;
-      let calls = 0;
-      vi.spyOn(prisma, "$transaction").mockImplementation((async (...args: unknown[]) => {
-        calls += 1;
-        if (calls === 2) await work();
-        return transaction(...args);
-      }) as never);
-    }
-
-    it("resume between the two parts: refused, and the job checks the old login", async () => {
+    it("resume between the two parts: resume is refused, and the replacement is done", async () => {
       const tenant = await stoppedTenant();
-      let resumed: Reply | undefined;
-      betweenTheParts(async () => {
-        resumed = await resume(tenant);
-      });
-      const reply = await login(tenant);
-      expect(resumed!.status).toBe(202);
-      expect([reply.status, errorOf(reply).message]).toEqual([
-        409,
-        YESIM_ACCESS_MESSAGES.notStopped,
-      ]);
-      expect((await statusesOf(tenant)).slice(0, 4)).toEqual([
-        "queued",
-        "done 1",
-        "done 1",
-        "pending 0",
-      ]);
-      expect(await secretOf(tenant, "sftp-password")).toBe(values.oldPassword);
-      expect(await connectionOf(tenant)).toMatchObject({ cdrHost: "old.example.com" });
+      betweenTheParts(() => expectResumeRefused(tenant, "the SFTP login"));
+      expect((await login(tenant)).status).toBe(200);
+      expect(await secretOf(tenant, "sftp-password")).toBe(values.newPassword);
+      expect((await resume(tenant)).status).toBe(202);
     });
 
-    it("the job ran and stopped again between the two parts: refused", async () => {
+    it("cancel between the two parts: the replacement is refused", async () => {
       const tenant = await stoppedTenant();
-      betweenTheParts(() => stopJob(tenant.jobId, "create_database", "failed"));
+      betweenTheParts(async () => expect((await cancel(tenant)).status).toBe(202));
       const reply = await login(tenant);
-      expect([reply.status, errorOf(reply).message]).toEqual([409, YESIM_ACCESS_MESSAGES.resumed]);
+      expect([reply.status, errorOf(reply).message]).toEqual([
+        409,
+        YESIM_ACCESS_MESSAGES.cancelRequested,
+      ]);
       expect(await secretOf(tenant, "sftp-password")).toBe(values.oldPassword);
-      vi.restoreAllMocks();
-      expect((await login(tenant)).status).toBe(200);
+    });
+
+    it("the same kind again between the two parts: only the later one is stored", async () => {
+      const tenant = await stoppedTenant();
+      const early = newRequestId();
+      betweenTheParts(async () => expect((await login(tenant, withKey)).status).toBe(200));
+      const reply = await login(tenant, {}, "operator", early);
+      expect([reply.status, errorOf(reply).message]).toEqual([
+        409,
+        YESIM_ACCESS_MESSAGES.newerRequest,
+      ]);
+      expect(purposesOf(tenant)).toEqual(["sftp-key", "yesim-token"]);
+      expect(await actionsOf(early)).toEqual(["cdr_access.update_requested"]);
+      expect(await pendingOf(tenant)).toEqual([]);
+    });
+
+    it("the same kind again between the two parts, and that one crashes: still unfinished", async () => {
+      const tenant = await stoppedTenant();
+      betweenTheParts(async () => {
+        vi.spyOn(t.app.get(WorkerCallClient), "storeFormSecret").mockRejectedValueOnce(
+          new Error("made up"),
+        );
+        expect((await login(tenant, withKey)).status).toBe(500);
+      });
+      expect((await login(tenant)).status).toBe(409);
+      await expectResumeRefused(tenant, "the SFTP login");
     });
 
     it("resume while the worker stores it slowly: it waits, then uses the new login", async () => {
@@ -689,14 +743,19 @@ describe("replacing the Yesim token and the SFTP login", () => {
     });
 
     it("two replacements: the database and Podman hold the same one", async () => {
-      for (let round = 0; round < 5; round += 1) {
+      for (let round = 0; round < 8; round += 1) {
         const tenant = await stoppedTenant();
         const replies = await Promise.all([
           login(tenant, { ...withKey, sftpHost: "key.example.com" }),
           login(tenant, { sftpHost: "password.example.com" }),
           token(tenant),
         ]);
-        expect(replies.map((reply) => reply.status)).toEqual([200, 200, 200]);
+        const statuses = replies.map((reply) => reply.status);
+        // The later request for a login always wins. The other one was done before it, or refused.
+        expect(statuses[2]).toBe(200);
+        expect([...new Set(statuses.slice(0, 2))].sort()).toContain(200);
+        for (const status of statuses) expect([200, 409]).toContain(status);
+        expect(await pendingOf(tenant)).toEqual([]);
         const { cdrHost, cdrSecretRef } = await connectionOf(tenant);
         const kind = cdrHost === "key.example.com" ? "sftp-key" : "sftp-password";
         expect(cdrSecretRef).toBe(`strata-${tenant.slug}-${kind}`);
@@ -708,65 +767,170 @@ describe("replacing the Yesim token and the SFTP login", () => {
   });
 
   describe("when something goes wrong", () => {
+    /** Every step that must check the new secret is reset before anything is stored. */
     const CHECKED_AGAIN = ["waiting_manual", "done 1", "done 1", "pending 0"];
+    const loginAsStored = (tenant: Made) => connectionOf(tenant).then((row) => row.cdrHost);
 
-    it("a crash between the two parts: the old login is checked again after a resume", async () => {
+    it("a crash after requested, before it is stored: no resume until it is sent again", async () => {
       const tenant = await stoppedTenant();
-      const before = await stateOf(tenant);
       const requestId = newRequestId();
-      const transaction = prisma.$transaction.bind(prisma) as (
-        ...args: unknown[]
-      ) => Promise<unknown>;
-      let calls = 0;
-      vi.spyOn(prisma, "$transaction").mockImplementation(((...args: unknown[]) => {
-        calls += 1;
-        return calls === 2 ? Promise.reject(new Error("made up")) : transaction(...args);
-      }) as never);
+      betweenTheParts(() => Promise.reject(new Error("made up")));
       expect((await login(tenant, {}, "operator", requestId)).status).toBe(500);
       vi.restoreAllMocks();
-      expect(await stateOf(tenant)).toEqual({ ...before, statuses: expect.anything() });
+      expect(await secretOf(tenant, "sftp-password")).toBe(values.oldPassword);
+      expect(await loginAsStored(tenant)).toBe("old.example.com");
       expect((await statusesOf(tenant)).slice(0, 4)).toEqual(CHECKED_AGAIN);
-      expect(await auditOf(requestId)).toEqual([]);
+      expect(await pendingOf(tenant)).toEqual(["login"]);
+      expect(await actionsOf(requestId)).toEqual(["cdr_access.update_requested"]);
+      await expectResumeRefused(tenant, "the SFTP login");
+
+      expect((await login(tenant)).status).toBe(200);
+      expect(await pendingOf(tenant)).toEqual([]);
       expect((await resume(tenant)).status).toBe(202);
     });
 
-    it("a crash after the worker stored it: it can be sent again, and resumed", async () => {
+    it("a crash after it is stored: no resume until it is sent again", async () => {
       const tenant = await stoppedTenant();
+      const requestId = newRequestId();
       const audit = t.app.get(AuditWriter);
-      vi.spyOn(audit, "append").mockRejectedValueOnce(new Error(`made up ${values.newPassword}`));
-      expect((await login(tenant, withKey)).status).toBe(500);
+      const append = audit.append.bind(audit);
+      vi.spyOn(audit, "append").mockImplementation((tx, event) =>
+        event.action.endsWith("_done")
+          ? Promise.reject(new Error(`made up ${values.newPassword}`))
+          : append(tx, event),
+      );
+      expect((await login(tenant, withKey, "operator", requestId)).status).toBe(500);
+      vi.restoreAllMocks();
+      // The new secret, but still the old details.
       expect(purposesOf(tenant)).toEqual(["sftp-key", "yesim-token"]);
-      expect(await connectionOf(tenant)).toMatchObject({ cdrHost: "old.example.com" });
+      expect(await loginAsStored(tenant)).toBe("old.example.com");
       expect((await statusesOf(tenant)).slice(0, 4)).toEqual(CHECKED_AGAIN);
+      expect(await actionsOf(requestId)).toEqual(["cdr_access.update_requested"]);
+      await expectResumeRefused(tenant, "the SFTP login");
 
       expect((await login(tenant, withKey)).status).toBe(200);
       expect((await connectionOf(tenant)).cdrSecretRef).toBe(`strata-${tenant.slug}-sftp-key`);
       expect((await resume(tenant)).status).toBe(202);
     });
 
-    it("the worker is down: 503, the old one stays, and the job can be resumed", async () => {
+    /** Leaves a replacement unfinished, with the old secret still stored. */
+    async function unfinished(tenant: Made, replace: (tenant: Made) => Promise<Reply>) {
+      const client = t.app.get(WorkerCallClient);
+      const spy = vi
+        .spyOn(client, "storeFormSecret")
+        .mockRejectedValueOnce(new WorkerCallError("worker_timeout"));
+      const reply = await replace(tenant);
+      spy.mockRestore();
+      expect(reply.status).toBe(503);
+      expect(errorOf(reply)).toEqual({
+        code: "unavailable",
+        message: YESIM_ACCESS_MESSAGES.notConfirmed,
+      });
+    }
+
+    it.each([
+      ["login", login, "the SFTP login", token],
+      ["token", token, "the Yesim token", login],
+    ] as const)(
+      "an unfinished %s is not completed by the other kind",
+      async (kind, first, text, second) => {
+        const tenant = await stoppedTenant();
+        await unfinished(tenant, (made) => first(made));
+        await expectResumeRefused(tenant, text);
+        expect((await second(tenant)).status).toBe(200);
+        expect(await pendingOf(tenant)).toEqual([kind]);
+        await expectResumeRefused(tenant, text);
+
+        expect((await first(tenant)).status).toBe(200);
+        expect(await pendingOf(tenant)).toEqual([]);
+        expect((await resume(tenant)).status).toBe(202);
+      },
+    );
+
+    it("both unfinished: the answer names both", async () => {
+      const tenant = await stoppedTenant();
+      await unfinished(tenant, (made) => token(made));
+      await unfinished(tenant, (made) => login(made));
+      await expectResumeRefused(tenant, "the Yesim token and the SFTP login");
+    });
+
+    it("input that is refused sets nothing", async () => {
+      const tenant = await stoppedTenant();
+      const requestId = newRequestId();
+      const path = `/tenants/${tenant.id}`;
+      const bad = [
+        await login(tenant, { sftpHost: "10.0.0.1" }, "operator", requestId),
+        await send("PUT", `${path}/yesim-token`, { yesimToken: "a b" }, "operator", requestId),
+      ];
+      expect(bad.map((reply) => reply.status)).toEqual([422, 422]);
+      expect(await pendingOf(tenant)).toEqual([]);
+      expect(await auditOf(requestId)).toEqual([]);
+      expect((await resume(tenant)).status).toBe(202);
+    });
+
+    it("cancel works while one is unfinished, also when its clean-up must be tried again", async () => {
+      const tenant = await stoppedTenant();
+      await unfinished(tenant, (made) => login(made));
+      expect((await cancel(tenant)).status).toBe(202);
+      expect(await pendingOf(tenant)).toEqual(["login"]);
+
+      // As the worker leaves it when the clean-up fails.
+      await prisma.provisioningJob.update({
+        where: { id: tenant.jobId },
+        data: { status: "failed", currentStep: "clean_up" },
+      });
+      await prisma.provisioningJobStep.create({
+        data: {
+          provisioningJobId: tenant.jobId,
+          stepKey: "clean_up",
+          position: STEPS.length + 1,
+          status: "failed",
+          attempts: 3,
+        },
+      });
+      expect((await resume(tenant)).status).toBe(202);
+    });
+
+    it("the worker is down: 503, the old one stays, and it must be sent again", async () => {
       const tenants = [await stoppedTenant(), await stoppedTenant()];
+      const kinds = [
+        [token, "the Yesim token"],
+        [login, "the SFTP login"],
+      ] as const;
       await server.onModuleDestroy();
       try {
-        for (const [index, replace] of [token, login].entries()) {
+        for (const [index, [replace, text]] of kinds.entries()) {
           const tenant = tenants[index]!;
-          const before = await stateOf(tenant);
           const reply = await replace(tenant);
           expect(reply.status).toBe(503);
-          expect(errorOf(reply)).toEqual({
-            code: "unavailable",
-            message: YESIM_ACCESS_MESSAGES.notConfirmed,
-          });
-          expect(await stateOf(tenant)).toEqual({ ...before, statuses: expect.anything() });
+          expect(errorOf(reply).message).toBe(YESIM_ACCESS_MESSAGES.notConfirmed);
+          expect(await secretOf(tenant, "yesim-token")).toBe(values.oldToken);
+          expect(await secretOf(tenant, "sftp-password")).toBe(values.oldPassword);
+          expect(await loginAsStored(tenant)).toBe("old.example.com");
+          await expectResumeRefused(tenant, text);
         }
       } finally {
         await startServer();
       }
-      expect((await resume(tenants[0]!)).status).toBe(202);
-      expect((await login(tenants[1]!)).status).toBe(200);
-      expect((await resume(tenants[1]!)).status).toBe(202);
+      for (const [index, [replace]] of kinds.entries()) {
+        expect((await replace(tenants[index]!)).status).toBe(200);
+        expect((await resume(tenants[index]!)).status).toBe(202);
+      }
     });
   });
+
+  /** Does this after the first part is saved, and before the second begins. */
+  function betweenTheParts(work: () => Promise<unknown>) {
+    const transaction = prisma.$transaction.bind(prisma) as (
+      ...args: unknown[]
+    ) => Promise<unknown>;
+    let calls = 0;
+    vi.spyOn(prisma, "$transaction").mockImplementation((async (...args: unknown[]) => {
+      calls += 1;
+      if (calls === 2) await work();
+      return transaction(...args);
+    }) as never);
+  }
 
   /** Holds the lock on the job, so requests queue up in the order they arrive. */
   async function holdJob({ jobId }: Made) {
@@ -801,7 +965,7 @@ describe("replacing the Yesim token and the SFTP login", () => {
       database += rows.map(({ row }) => row).join("\n");
     }
     // The search itself works: these are in there.
-    expect(database).toContain("yesim_connection.cdr_access.update");
+    expect(database).toContain("yesim_connection.cdr_access.update_done");
     expect(logs.text).toContain("Nothing was replaced");
     expect(answers).toContain("provisioningJobId");
 

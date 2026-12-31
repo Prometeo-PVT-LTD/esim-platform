@@ -366,6 +366,11 @@ model YesimConnection {
   /// "SHA256:…", saved at the first successful check. Another key is refused.
   sftpHostKeyFingerprint String? @map("sftp_host_key_fingerprint")
 
+  /// Set while a replacement of the token or the SFTP login is not finished. The job cannot be
+  /// resumed until the same kind was sent again.
+  tokenChangePendingAt     DateTime? @map("token_change_pending_at") @db.Timestamptz(6)
+  sftpLoginChangePendingAt DateTime? @map("sftp_login_change_pending_at") @db.Timestamptz(6)
+
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@map("yesim_connection")

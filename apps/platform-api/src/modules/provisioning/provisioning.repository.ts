@@ -147,9 +147,16 @@ export class ProvisioningRepository {
     return steps.map((step) => step.stepKey);
   }
 
-  /** True if one of these steps has started since it was made or reset. */
-  async anyStarted(jobId: string, stepKeys: readonly string[]): Promise<boolean> {
-    return (await this.db.provisioningJobStep.count({ where: startedOf(jobId, stepKeys) })) > 0;
+  /** Which replacements of the tenant's Yesim token and SFTP login are not finished. */
+  async unfinishedReplacements(tenantId: string): Promise<{ token: boolean; sftpLogin: boolean }> {
+    const row = await this.db.yesimConnection.findUnique({
+      where: { tenantId },
+      select: { tokenChangePendingAt: true, sftpLoginChangePendingAt: true },
+    });
+    return {
+      token: Boolean(row?.tokenChangePendingAt),
+      sftpLogin: Boolean(row?.sftpLoginChangePendingAt),
+    };
   }
 
   async requestCancel(id: string, at: Date): Promise<void> {
