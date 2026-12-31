@@ -2,9 +2,9 @@
 //
 // This is the single list used by the authorization check and the admin app.
 // The migration 20261221000000_platform_permissions seeds the same codes,
-// flags and role links into the database, and 20261230000000_account_security_mfa
-// marks the four own-account codes MFA; an integration test keeps the list and
-// the database in step. One permission = one action.
+// flags and role links into the database, 20261230000000_account_security_mfa marks
+// the four own-account codes MFA, and 20261231000000_create_tenant adds
+// plan.internal.assign; an integration test keeps the list and the database in step. One permission = one action.
 
 export const PLATFORM_ROLES = ["owner", "operator", "support", "billing"] as const;
 
@@ -155,6 +155,12 @@ export const PERMISSIONS = [
     description: "Retire a plan",
     requiresMfa: false,
     roles: ["owner", "billing"],
+  },
+  {
+    code: "plan.internal.assign",
+    description: "Put a new tenant on the internal plan",
+    requiresMfa: true,
+    roles: ["owner"],
   },
 
   // Subscriptions and invoices

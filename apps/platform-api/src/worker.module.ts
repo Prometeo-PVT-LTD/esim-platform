@@ -9,6 +9,7 @@ import { MaintenanceModule } from "./modules/maintenance/maintenance.module.js";
 import { ProvisioningWorkerModule } from "./modules/provisioning/provisioning-worker.module.js";
 import { TenantsWorkerModule } from "./modules/tenants/worker/tenants-worker.module.js";
 import { PodmanModule } from "./modules/deploy/podman/podman.module.js";
+import { WorkerCallServerModule } from "./modules/worker-calls/worker/worker-call-server.module.js";
 
 /** The WorkerSettings. What is left out is turned off. */
 type WorkerModuleSettings = Settings & Partial<WorkerSettings>;
@@ -31,6 +32,7 @@ export class WorkerModule {
         QueueModule.forWorker(),
         AuditModule,
         PodmanModule.forRoot(settings.deploy ?? null),
+        WorkerCallServerModule.forRoot(settings.workerCalls),
         ProvisioningWorkerModule,
         TenantsWorkerModule,
         MaintenanceModule.forRoot({

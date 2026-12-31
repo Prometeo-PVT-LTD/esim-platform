@@ -1,5 +1,5 @@
 # Local development only. Run from the repo root (see the README, "Run it with Podman"):
-#   podman compose --env-file .env -f infra/compose.yaml up --build -d
+#   podman-compose --env-file .env -f infra/compose.yaml up --build -d
 # Before the first run, create the secret files in .secrets/: sh scripts/dev-secrets.sh
 # The ports are open on this machine only.
 name: esim-platform
@@ -21,12 +21,16 @@ x-platform-environment:
   STAFF_JWT_SIGNING_KEY_FILE: /run/secrets/staff_jwt_signing_key
   SUPPORT_TOKEN_SIGNING_KEY_FILE: /run/secrets/support_token_signing_key
   ENCRYPTION_KEY_FILE: /run/secrets/encryption_key
+  # The API sends the secrets of the new-tenant form to the worker over this socket.
+  WORKER_CALL_SOCKET: /run/worker-calls/worker.sock
+  WORKER_CALL_KEY_FILE: /run/secrets/worker_call_key
 
 x-platform-secrets: &platform-secrets
   - database_url
   - staff_jwt_signing_key
   - support_token_signing_key
   - encryption_key
+  - worker_call_key
 
 services:
   postgres:
@@ -76,7 +80,12 @@ services:
     environment:
       <<: *platform-environment
       SWAGGER_ENABLED: "true"
+      # A new tenant's address is <slug>.localhost
+      TENANT_BASE_DOMAIN: localhost
     secrets: *platform-secrets
+    volumes:
+      # Read-only: the API can use the worker's socket but cannot change or replace it.
+      - worker-calls:/run/worker-calls:ro
     ports:
       - "127.0.0.1:5000:5000"
     # waits for the database with "up -d" (podman-compose 1.6 ignores it with an attached "up")
@@ -108,9 +117,11 @@ services:
       - staff_jwt_signing_key
       - support_token_signing_key
       - encryption_key
+      - worker_call_key
       - tenant_db_admin_url
     volumes:
       - ${COMPOSE_PODMAN_SOCKET:?set it in .env}:/run/podman/podman.sock
+      - worker-calls:/run/worker-calls
     # LOCAL COMPOSE ONLY, and only for this service: never copy these two to a server or to
     # another service. The worker needs both to open the socket. It still runs as the image's
     # non-root user (node, 1000), and it is not privileged.
@@ -158,6 +169,8 @@ secrets:
     file: ../.secrets/support_token_signing_key.pem
   encryption_key:
     file: ../.secrets/encryption_key
+  worker_call_key:
+    file: ../.secrets/worker_call_key
   tenant_db_admin_url:
     file: ../.secrets/tenant_db_admin_url
   tenant_db_superuser_password:
@@ -168,6 +181,9 @@ secrets:
 volumes:
   platform-db:
   tenant-platform-db:
+  # Holds only the worker's socket. For platform-api and platform-worker, and nobody else:
+  # never give it to another service or to a tenant container.
+  worker-calls:
 
 networks:
   # A fixed subnet, so the admin app's address above never changes.

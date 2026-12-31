@@ -12,6 +12,8 @@ each run and gives it to one worker, however many there are.
   is deleted only if all of this is true:
   - it is a `yesim-token`, `sftp-key` or `sftp-password` with our labels
   - its value was last stored more than 24 hours ago
+  - a new-tenant form with the tenant id on its label and the same slug is recorded
+    (`tenant_form_submission`)
   - no tenant row has the tenant id on its label, not even a deleted tenant's
   - its slug has no containers, running or stopped
   - it is newer than the database (the time of the first migration). After a reset no tenant is

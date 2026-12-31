@@ -43,6 +43,6 @@ describe("database connection", () => {
     const [row] = await prisma.$queryRaw<{ tables: number }[]>`
       SELECT count(*)::int AS tables FROM information_schema.tables
       WHERE table_schema = 'public' AND table_name <> '_prisma_migrations'`;
-    expect(row?.tables).toBe(19);
+    expect(row?.tables).toBe(20);
   });
 });

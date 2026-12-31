@@ -26,12 +26,14 @@ function loadedFrom(entry: string): string[] {
 
 const workerOnly = (file: string) =>
   /^modules\/(deploy|secrets|maintenance|tenants\/worker)\//.test(file) ||
+  file.startsWith("modules/worker-calls/worker/") ||
   file.includes("provisioning-worker");
 
 describe("the split between the API and the worker", () => {
   it("never loads the deploy, secrets, maintenance or tenants/worker code in the API", () => {
     const files = loadedFrom("main.api.ts");
     expect(files).toContain("modules/provisioning/provisioning.module.ts");
+    expect(files).toContain("modules/worker-calls/worker-call-client.ts");
     expect(files.filter(workerOnly)).toEqual([]);
   });
 
@@ -40,12 +42,13 @@ describe("the split between the API and the worker", () => {
     expect(files).toContain("modules/deploy/deploy.module.ts");
     expect(files).toContain("modules/secrets/secrets.module.ts");
     expect(files).toContain("modules/tenants/worker/tenant-api-client.ts");
+    expect(files).toContain("modules/worker-calls/worker/worker-call-server.ts");
   });
 
-  it("never loads the tenant or plan endpoints in the worker", () => {
+  it("never loads the tenant, plan or provisioning endpoints in the worker", () => {
     const files = loadedFrom("main.worker.ts");
-    expect(files.filter((file) => /^modules\/(tenants|plans)\/.*controller/.test(file))).toEqual(
-      [],
-    );
+    expect(
+      files.filter((file) => /^modules\/(tenants|plans|provisioning)\/.*controller/.test(file)),
+    ).toEqual([]);
   });
 });

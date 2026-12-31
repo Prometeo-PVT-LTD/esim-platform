@@ -77,6 +77,10 @@ describe("platform permissions in the database", () => {
     expect(await rolesWith("tenant.delete")).toEqual(["owner"]);
   });
 
+  it("gives plan.internal.assign to owner only", async () => {
+    expect(await rolesWith("plan.internal.assign")).toEqual(["owner"]);
+  });
+
   it("gives every role platform_account.password.change", async () => {
     expect(await rolesWith("platform_account.password.change")).toEqual([
       "billing",

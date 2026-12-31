@@ -20,7 +20,11 @@ import {
 } from "./provisioning.repository.js";
 import { checkWorkflowSteps, WORKFLOW_STEPS, type WorkflowSteps } from "./workflow-steps.js";
 
-const LIST_LIMIT = 50;
+/**
+ * Longer than the default of 5 seconds: while a new token or SFTP login is stored, the job is
+ * locked until the worker has answered.
+ */
+const CHANGE_TRANSACTION = { timeout: 60_000, maxWait: 10_000 };
 
 export interface CreateJobInput {
   readonly tenantId: string;
@@ -50,6 +54,11 @@ export class ProvisioningService {
     @Inject(WORKFLOW_STEPS) private readonly workflows: WorkflowSteps,
   ) {
     checkWorkflowSteps(workflows);
+  }
+
+  /** Whether jobs of this type can be created. */
+  hasWorkflow(type: ProvisioningJobType): boolean {
+    return this.workflows[type] !== undefined;
   }
 
   /** Creates a job for an existing tenant and returns its id. */
@@ -93,10 +102,18 @@ export class ProvisioningService {
   async resume(input: ChangeJobInput): Promise<void> {
     await this.#change(input, "provisioning.resume", async (jobs, job) => {
       if ((job.status !== "failed" && job.status !== "waiting_manual") || !job.currentStep) {
-        throw new JobStateError("Only a job that failed or waits for a person can be resumed");
+        throw new JobStateError(whyNotResumed(job));
+      }
+      // Not when it is being cancelled: only resume can try a failed clean-up again, and the
+      // clean-up does not use these secrets.
+      if (!job.cancelRequestedAt) {
+        const unfinished = unfinishedText(await jobs.unfinishedReplacements(job.tenantId));
+        if (unfinished) throw new JobStateError(unfinished);
       }
       await oneActiveJob(() => jobs.requeueJob(job.id));
-      await jobs.resetStep(job.id, job.currentStep);
+      if (!(await jobs.resetStep(job.id, job.currentStep))) {
+        throw new JobStateError("This job cannot be resumed. It can only be cancelled");
+      }
       return true;
     });
   }
@@ -109,7 +126,7 @@ export class ProvisioningService {
   async cancel(input: ChangeJobInput): Promise<void> {
     await this.#change(input, "provisioning.cancel", async (jobs, job) => {
       if (job.status === "succeeded" || job.status === "cancelled") {
-        throw new JobStateError(`This job can no longer be cancelled: it has ${job.status}`);
+        throw new JobStateError(finishedText(job.status));
       }
       const stopped = job.status === "failed" || job.status === "waiting_manual";
       if (job.cancelRequestedAt) {
@@ -147,7 +164,7 @@ export class ProvisioningService {
         requestId,
         details: { jobId: job.id, status: job.status, step: job.currentStep },
       });
-    });
+    }, CHANGE_TRANSACTION);
   }
 
   /** One job with its steps in order. */
@@ -157,11 +174,31 @@ export class ProvisioningService {
     return job;
   }
 
-  /** The tenant's newest 50 jobs, newest first. */
-  async listForTenant(tenantId: string): Promise<JobView[]> {
-    if (!isUuid(tenantId)) return [];
-    return new ProvisioningRepository(this.prisma).newestJobs(tenantId, LIST_LIMIT);
+  /** The tenant's newest jobs, newest first. Also for a deleted tenant. */
+  async listForTenant(tenantId: string, limit: number): Promise<JobView[]> {
+    const jobs = new ProvisioningRepository(this.prisma);
+    if (!isUuid(tenantId) || !(await jobs.tenantEverExisted(tenantId))) {
+      throw new TenantNotFoundError();
+    }
+    return jobs.newestJobs(tenantId, limit);
   }
+}
+
+function finishedText(status: "succeeded" | "cancelled"): string {
+  const what = status === "succeeded" ? "has succeeded" : "was cancelled";
+  return `This job ${what}, so it can no longer be resumed or cancelled`;
+}
+
+function unfinishedText({ token, sftpLogin }: { token: boolean; sftpLogin: boolean }) {
+  const kinds = [token && "the Yesim token", sftpLogin && "the SFTP login"].filter(Boolean);
+  if (kinds.length === 0) return null;
+  return `A login replacement is unfinished; send it again: ${kinds.join(" and ")}`;
+}
+
+function whyNotResumed({ status, cancelRequestedAt }: LockedJob): string {
+  if (status === "succeeded" || status === "cancelled") return finishedText(status);
+  if (cancelRequestedAt) return "This job is being cancelled. Wait until that has finished";
+  return "Only a job that failed or waits for a person can be resumed. This one is not finished: wait for it, or cancel it";
 }
 
 /** The database decides, so two requests at the same time cannot both succeed. */

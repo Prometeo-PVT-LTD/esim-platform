@@ -1,7 +1,7 @@
-import type {
+import {
   Prisma,
-  ProvisioningJobStatus,
-  ProvisioningJobType,
+  type ProvisioningJobStatus,
+  type ProvisioningJobType,
 } from "../../generated/prisma/client.js";
 
 /** A job as it is shown to staff. Outputs hold names and ids, and errors are safe texts. */
@@ -48,6 +48,23 @@ export interface LockedJob {
   readonly cancelRequestedAt: Date | null;
 }
 
+const NEVER_STARTED = {
+  status: "pending",
+  attempts: 0,
+} as const satisfies Prisma.ProvisioningJobStepWhereInput;
+
+const FRESH = {
+  ...NEVER_STARTED,
+  startedAt: null,
+  finishedAt: null,
+  error: null,
+  output: Prisma.DbNull,
+};
+
+function startedOf(provisioningJobId: string, stepKeys: readonly string[]) {
+  return { provisioningJobId, stepKey: { in: [...stepKeys] }, NOT: NEVER_STARTED };
+}
+
 /** Reads and writes provisioning_job and provisioning_job_step. */
 export class ProvisioningRepository {
   constructor(private readonly db: Prisma.TransactionClient) {}
@@ -56,6 +73,11 @@ export class ProvisioningRepository {
   async tenantExists(tenantId: string): Promise<boolean> {
     const where = { id: tenantId, deletedAt: null };
     return (await this.db.tenant.findFirst({ where, select: { id: true } })) !== null;
+  }
+
+  /** True if there is such a tenant, deleted or not. */
+  async tenantEverExisted(id: string): Promise<boolean> {
+    return (await this.db.tenant.findUnique({ where: { id }, select: { id: true } })) !== null;
   }
 
   /** Adds a queued job and returns its id. */
@@ -94,15 +116,47 @@ export class ProvisioningRepository {
     });
   }
 
-  /** Gives a failed or waiting step fresh attempts. */
-  async resetStep(jobId: string, stepKey: string): Promise<void> {
-    await this.db.provisioningJobStep.update({
+  /**
+   * Gives a failed or waiting step fresh attempts. False if it is in another state. A step that
+   * was reset already, by a new token or SFTP login, is fine as it is.
+   */
+  async resetStep(jobId: string, stepKey: string): Promise<boolean> {
+    const { count } = await this.db.provisioningJobStep.updateMany({
       where: {
-        provisioningJobId_stepKey: { provisioningJobId: jobId, stepKey },
-        status: { in: ["failed", "waiting_manual"] },
+        provisioningJobId: jobId,
+        stepKey,
+        OR: [{ status: { in: ["failed", "waiting_manual"] } }, NEVER_STARTED],
       },
-      data: { status: "pending", attempts: 0, startedAt: null, finishedAt: null, error: null },
+      data: FRESH,
     });
+    return count === 1;
+  }
+
+  /**
+   * Makes these steps run again, whatever their result was, if they had started. Returns the
+   * ones it changed, in the job's order. Lock the job first, and only when it is stopped.
+   */
+  async resetStarted(jobId: string, stepKeys: readonly string[]): Promise<string[]> {
+    const where = startedOf(jobId, stepKeys);
+    const steps = await this.db.provisioningJobStep.findMany({
+      where,
+      orderBy: { position: "asc" },
+      select: { stepKey: true },
+    });
+    await this.db.provisioningJobStep.updateMany({ where, data: FRESH });
+    return steps.map((step) => step.stepKey);
+  }
+
+  /** Which replacements of the tenant's Yesim token and SFTP login are not finished. */
+  async unfinishedReplacements(tenantId: string): Promise<{ token: boolean; sftpLogin: boolean }> {
+    const row = await this.db.yesimConnection.findUnique({
+      where: { tenantId },
+      select: { tokenChangePendingAt: true, sftpLoginChangePendingAt: true },
+    });
+    return {
+      token: Boolean(row?.tokenChangePendingAt),
+      sftpLogin: Boolean(row?.sftpLoginChangePendingAt),
+    };
   }
 
   async requestCancel(id: string, at: Date): Promise<void> {
@@ -111,6 +165,16 @@ export class ProvisioningRepository {
 
   async findJob(id: string): Promise<JobView | null> {
     return this.db.provisioningJob.findUnique({ where: { id }, select: JOB_VIEW });
+  }
+
+  /** The tenant's newest job of this type. */
+  async newestJobId(tenantId: string, type: ProvisioningJobType): Promise<string | null> {
+    const job = await this.db.provisioningJob.findFirst({
+      where: { tenantId, type },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      select: { id: true },
+    });
+    return job?.id ?? null;
   }
 
   /** The tenant's jobs, newest first. */

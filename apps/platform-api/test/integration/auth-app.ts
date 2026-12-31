@@ -14,6 +14,10 @@ import {
   totpSecretContext,
   totpStep,
 } from "../../src/modules/auth/totp.js";
+import {
+  WORKFLOW_STEPS,
+  type WorkflowSteps,
+} from "../../src/modules/provisioning/workflow-steps.js";
 import { FakeClock } from "../fake-clock.js";
 import { TempSecretFolder, TEST_VALUES, testSecretValues } from "../test-settings.js";
 import { createTestDatabase, type TestDatabase } from "./test-database.js";
@@ -81,6 +85,8 @@ export interface AuthAppOptions {
   readonly imports?: readonly (Type | DynamicModule)[];
   /** Settings that replace the test defaults, e.g. ADMIN_ALLOWED_IPS or TRUSTED_PROXIES. */
   readonly env?: Record<string, string>;
+  /** The job types that can be created. Default: the real ones. */
+  readonly workflowSteps?: WorkflowSteps;
 }
 
 let counter = 0;
@@ -102,12 +108,15 @@ export async function startAuthApp(options: AuthAppOptions = {}): Promise<AuthAp
     ...options.env,
     ...env,
   });
-  const module = await Test.createTestingModule({
+  const builder = Test.createTestingModule({
     imports: [ApiModule.forRoot(settings), ...(options.imports ?? [])],
   })
     .overrideProvider(CLOCK)
-    .useValue(clock)
-    .compile();
+    .useValue(clock);
+  if (options.workflowSteps) {
+    builder.overrideProvider(WORKFLOW_STEPS).useValue(options.workflowSteps);
+  }
+  const module = await builder.compile();
   const app = module.createNestApplication({ logger: false });
   setupRequestId(app);
   await app.listen(0, "127.0.0.1");

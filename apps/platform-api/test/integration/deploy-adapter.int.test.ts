@@ -141,7 +141,8 @@ describe.skipIf(!podmanSocket)("deploying to a real Podman", () => {
         "files: db_url jwt_signing_key platform_public_key service_key_hash sftp_password yesim_token\n",
       );
       const details = await podman("GET", `/containers/${container}/json`);
-      const { HostConfig: host, NetworkSettings: network } = JSON.parse(details);
+      const { HostConfig: host, Mounts: mounts, NetworkSettings: network } = JSON.parse(details);
+      expect(mounts).toEqual([]); // above all not the volume with the worker's socket
       expect(host.RestartPolicy.Name).toBe("always");
       expect(host.Privileged).toBe(false);
       expect(host.PortBindings ?? {}).toEqual({});

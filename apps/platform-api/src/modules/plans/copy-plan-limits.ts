@@ -1,6 +1,5 @@
-import type { Prisma } from "../../generated/prisma/client.js";
+import type { Prisma, SubscriptionPlan } from "../../generated/prisma/client.js";
 import { isUuid } from "../../core/uuid.js";
-import { INTERNAL_PLAN_CODE } from "./internal-plan.js";
 import { PlansRepository } from "./plans.repository.js";
 
 export class PlanNotFoundError extends Error {
@@ -24,25 +23,25 @@ export interface CopyPlanLimitsInput {
   /** Stored as updated_at. A JavaScript date has whole milliseconds, as the tenant needs. */
   readonly now: Date;
   /**
-   * Accepts the plan INTERNAL although it is retired. Only for creating the platform's own
-   * tenant; never set it from what a form sends. Other retired plans are still refused.
+   * Accepts the internal plan although it is retired. Only for a staff member who holds
+   * plan.internal.assign; never set it from what a form sends. Other retired plans are still refused.
    */
   readonly allowInternalPlan?: boolean;
 }
 
 /**
  * Copies a plan's limits into a new tenant_limit row, inside the caller's transaction. Later
- * changes to the plan do not reach the tenant. Throws PlanNotFoundError or PlanRetiredError;
+ * changes to the plan do not reach the tenant. Returns the plan, which stays locked until the
+ * transaction ends. Throws PlanNotFoundError or PlanRetiredError;
  * let the error undo the transaction.
  */
 export async function copyPlanLimits(
   tx: Prisma.TransactionClient,
   { planId, tenantId, now, allowInternalPlan = false }: CopyPlanLimitsInput,
-): Promise<void> {
+): Promise<SubscriptionPlan> {
   const plan = isUuid(planId) ? await new PlansRepository(tx).findForCopy(planId) : null;
   if (!plan) throw new PlanNotFoundError();
-  const allowed =
-    plan.status === "active" || (allowInternalPlan && plan.code === INTERNAL_PLAN_CODE);
+  const allowed = plan.status === "active" || (allowInternalPlan && plan.isInternal);
   if (!allowed) throw new PlanRetiredError();
 
   await tx.tenantLimit.create({
@@ -61,4 +60,5 @@ export async function copyPlanLimits(
       updatedAt: now,
     },
   });
+  return plan;
 }

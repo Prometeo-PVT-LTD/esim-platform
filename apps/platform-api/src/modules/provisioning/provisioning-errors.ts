@@ -9,7 +9,7 @@ export class JobNotFoundError extends ProvisioningError {
   override readonly name = "JobNotFoundError";
 
   constructor() {
-    super("This provisioning job does not exist");
+    super("There is no provisioning job with this id");
   }
 }
 
@@ -17,7 +17,7 @@ export class TenantNotFoundError extends ProvisioningError {
   override readonly name = "TenantNotFoundError";
 
   constructor() {
-    super("This tenant does not exist or was deleted");
+    super("There is no tenant with this id");
   }
 }
 
@@ -26,11 +26,13 @@ export class ActiveJobExistsError extends ProvisioningError {
   override readonly name = "ActiveJobExistsError";
 
   constructor() {
-    super("This tenant already has a provisioning job that is not finished");
+    super(
+      "The tenant has another provisioning job that is not finished. Finish or cancel that one first",
+    );
   }
 }
 
-/** The job's status does not allow this. */
+/** The job's status does not allow this. The message says what is possible instead. */
 export class JobStateError extends ProvisioningError {
   override readonly name = "JobStateError";
 }

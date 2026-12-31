@@ -19,6 +19,7 @@ export const FORM_PURPOSES = [
   "sftp-key",
   "sftp-password",
 ] as const satisfies readonly (typeof SECRET_PURPOSES)[number][];
+export type FormPurpose = (typeof FORM_PURPOSES)[number];
 
 const FORM_SECRET = new RegExp(`^strata-([a-z][a-z0-9]{2,31})-(?:${FORM_PURPOSES.join("|")})$`);
 

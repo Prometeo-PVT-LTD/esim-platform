@@ -1,6 +1,6 @@
 #!/bin/sh
 # Wipes the LOCAL platform database and rebuilds it from all migrations.
-# Only works on the podman compose Postgres (127.0.0.1 or localhost, port 5433),
+# Only works on the podman-compose Postgres (127.0.0.1 or localhost, port 5433),
 # so it can never wipe a database on a server. Run it yourself; Prisma asks for
 # confirmation before it wipes anything.
 set -eu
@@ -33,7 +33,7 @@ fi
 case "$(head -n 1 "$URL_FILE")" in
   *@127.0.0.1:5433/* | *@localhost:5433/*) ;;
   *)
-    echo "Refusing to reset: the database URL in $URL_FILE must point at 127.0.0.1:5433 or localhost:5433 (the local podman compose database)." >&2
+    echo "Refusing to reset: the database URL in $URL_FILE must point at 127.0.0.1:5433 or localhost:5433 (the local podman-compose database)." >&2
     exit 1
     ;;
 esac
