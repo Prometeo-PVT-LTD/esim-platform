@@ -28,6 +28,16 @@ const RSA_PKCS8 = [...RSA, "-m", "PKCS8"];
 const ECDSA = ["-t", "ecdsa"];
 const ECDSA_PEM = [...ECDSA, "-m", "PEM"];
 
+/** The standard form of "BEGIN EC PRIVATE KEY". The ssh-keygen of macOS writes another one. */
+const newEcPem = (namedCurve: string, phrase?: string) =>
+  generateKeyPairSync("ec", { namedCurve })
+    .privateKey.export({
+      format: "pem",
+      type: "sec1",
+      ...(phrase && { cipher: "aes-128-cbc", passphrase: phrase }),
+    })
+    .toString();
+
 /** A failure shows only the answer, never the key. */
 const check = (text: string) => sshKeyProblem(text.trim());
 const withoutLine = (key: string, index: number) => {
@@ -76,11 +86,14 @@ describe("sshKeyProblem", () => {
     });
   });
 
-  describe("a format the SFTP program cannot read", () => {
+  describe("a format that is not supported", () => {
     it.each([
       ["BEGIN PRIVATE KEY, RSA", () => keygen("", ...RSA_PKCS8).key],
       ["BEGIN PRIVATE KEY, ed25519", newEd25519Pem],
       ["BEGIN EC PRIVATE KEY", () => keygen("", ...ECDSA_PEM).key],
+      ["BEGIN EC PRIVATE KEY, standard 256", () => newEcPem("prime256v1")],
+      ["BEGIN EC PRIVATE KEY, standard 384", () => newEcPem("secp384r1")],
+      ["BEGIN EC PRIVATE KEY, standard 521", () => newEcPem("secp521r1")],
     ])("%s: says which one is needed and how to convert it", (_name, make) => {
       const problem = check(make());
       expect(problem).toBe(SSH_KEY_PROBLEMS.wrongFormat);
@@ -95,6 +108,9 @@ describe("sshKeyProblem", () => {
     ])("%s with a passphrase: says that first", (_name, options) =>
       expect(check(keygen(PHRASE, ...options).key)).toBe(SSH_KEY_PROBLEMS.passphrase),
     );
+
+    it("BEGIN EC PRIVATE KEY, standard, with a passphrase: says that first", () =>
+      expect(check(newEcPem("prime256v1", PHRASE))).toBe(SSH_KEY_PROBLEMS.passphrase));
 
     it("the command in the message really converts it", () => {
       const dir = mkdtempSync(join(tmpdir(), "ssh-key-test-"));

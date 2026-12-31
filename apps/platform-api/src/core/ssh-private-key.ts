@@ -33,11 +33,12 @@ export function sshKeyProblem(text: string): string | null {
   if (kind === "PRIVATE KEY") return SSH_KEY_PROBLEMS.wrongFormat;
 
   const key = parse(text);
-  if (key instanceof Error) {
-    if (key.message.includes("no passphrase given")) return SSH_KEY_PROBLEMS.passphrase;
-    // The parser cannot read this older format, even when the key is fine.
-    return kind === "EC PRIVATE KEY" ? SSH_KEY_PROBLEMS.wrongFormat : SSH_KEY_PROBLEMS.notAKey;
+  if (key instanceof Error && key.message.includes("no passphrase given")) {
+    return SSH_KEY_PROBLEMS.passphrase;
   }
+  // The parser reads this older format only from some programs, so it is always refused.
+  if (kind === "EC PRIVATE KEY") return SSH_KEY_PROBLEMS.wrongFormat;
+  if (key instanceof Error) return SSH_KEY_PROBLEMS.notAKey;
   return key.isPrivateKey() && canSign(key) ? null : SSH_KEY_PROBLEMS.notAKey;
 }
 

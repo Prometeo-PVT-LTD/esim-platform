@@ -54,8 +54,9 @@ the worker replaces the secrets that the first try left behind.
   `isPublicAddress`, and connect to the address that was checked, never by name again.
 - The SFTP key is checked by `sshKeyProblem` (`src/core/ssh-private-key.ts`), with the parser of
   the SFTP connection (`ssh2`). It must be one complete private key without a passphrase: OpenSSH
-  (ed25519, RSA, ECDSA) or the older `BEGIN RSA PRIVATE KEY`. The parser cannot read
-  `BEGIN PRIVATE KEY` or `BEGIN EC PRIVATE KEY`; the answer then says how to convert the key.
+  (ed25519, RSA, ECDSA) or the older `BEGIN RSA PRIVATE KEY`. `BEGIN PRIVATE KEY`
+  and `BEGIN EC PRIVATE KEY` are always refused: the parser cannot read the first, and reads the
+  second only from some programs. The answer then says how to convert the key.
   **Run that command on a copy: `ssh-keygen -p` changes the file itself.** The `ssh-keygen` of
   macOS cannot convert an ed25519 `BEGIN PRIVATE KEY`; the one of Linux can.
 - The subscription is `active` without an end date, with the plan's price of that moment.
