@@ -1,0 +1,86 @@
+/*
+ * The admin app's design tokens: every colour, spacing step, radius, blur and shadow, in
+ * one place. Components use only these names (bg-bg, bg-surface, text-fg, text-muted,
+ * border-line, bg-accent, …). packages/ui will replace this file later.
+ *
+ * Dark is the default. <html data-theme="light"> switches to the light values.
+ */
+
+/* Brand colours (fixed in both themes). */
+@theme {
+  --color-ink: #050a14;
+  --color-azure: #0080ff;
+  --color-emerald: #00e5a0;
+  --color-rose: #ff4d6a;
+  --color-amber: #ffb020;
+
+  /* QR codes stay dark on white in both themes, so every phone camera reads them. */
+  --color-qr-dark: #050a14;
+  --color-qr-light: #ffffff;
+
+  /* System fonts only: nothing is downloaded. A brand font can come with packages/ui. */
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* One spacing step (Tailwind multiplies it: p-4 = 4 steps). */
+  --spacing: 0.25rem;
+
+  --radius-control: 0.625rem;
+  --radius-card: 1.25rem;
+  --blur-glass: 18px;
+}
+
+/* Colours that change with the theme. */
+:root {
+  --bg: #050a14;
+  --surface: rgb(255 255 255 / 0.06);
+  --surface-strong: rgb(255 255 255 / 0.1);
+  --line: rgb(255 255 255 / 0.12);
+  --fg: #e8eef8;
+  --muted: #94a3b8;
+  --accent: #0080ff;
+  --accent-fg: #ffffff;
+  --success: #00e5a0;
+  --danger: #ff4d6a;
+  --warning: #ffb020;
+  --glow-1: rgb(0 128 255 / 0.35);
+  --glow-2: rgb(0 229 160 / 0.22);
+  --shadow-glass: 0 20px 60px -20px rgb(0 0 0 / 0.6);
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #f3f6fb;
+  --surface: rgb(255 255 255 / 0.72);
+  --surface-strong: rgb(255 255 255 / 0.9);
+  --line: rgb(5 10 20 / 0.1);
+  --fg: #0b1220;
+  --muted: #5b6b82;
+  --accent: #0068d6;
+  --accent-fg: #ffffff;
+  --success: #00a675;
+  --danger: #d92d4b;
+  --warning: #b86e00;
+  --glow-1: rgb(0 128 255 / 0.18);
+  --glow-2: rgb(0 229 160 / 0.16);
+  --shadow-glass: 0 20px 50px -24px rgb(5 10 20 / 0.25);
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-strong: var(--surface-strong);
+  --color-line: var(--line);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-success: var(--success);
+  --color-danger: var(--danger);
+  --color-warning: var(--warning);
+  --color-glow-1: var(--glow-1);
+  --color-glow-2: var(--glow-2);
+  --shadow-glass: var(--shadow-glass);
+}

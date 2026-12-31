@@ -300,8 +300,8 @@ the same time: it empties `dist` and stops `pnpm dev`.
 
 If the owner never finished setting up, `--renew-link` prints a new link.
 
-After that, the owner invites everyone else from the API (`POST /staff/invites`), which
-returns a setup link of the same kind. Where to read more:
+After that, the owner invites everyone else from the Staff page in the admin app, which
+shows a setup link of the same kind, once (it calls `POST /staff/invites`). Where to read more:
 
 | Topic | README |
 |---|---|
