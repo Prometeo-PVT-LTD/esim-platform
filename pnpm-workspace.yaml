@@ -10,6 +10,9 @@ allowBuilds:
   prisma: true
   # downloads the schema engine used by prisma migrate
   "@prisma/engines": true
+  # ssh2 and its cpu-features only build optional speed-ups; both work without them
+  ssh2: false
+  cpu-features: false
 
 # Version fixes for packages pulled in by other packages.
 overrides:

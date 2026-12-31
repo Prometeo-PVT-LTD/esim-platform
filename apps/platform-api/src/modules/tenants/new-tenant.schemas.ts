@@ -1,13 +1,13 @@
 import { z } from "zod";
 import { lineSchema } from "../../core/http/text-schema.js";
+import { isPublicHost } from "../../core/public-address.js";
+import { sshKeyProblem } from "../../core/ssh-private-key.js";
+import { RESERVED_SLUGS } from "./reserved-slugs.js";
 import { tenantResponseSchema } from "./tenants.schemas.js";
 
 // The new-tenant form (Development Reference 5.1). The messages never repeat a value.
 
 const SLUG = /^[a-z][a-z0-9]{2,31}$/;
-/** The whole key in PEM, on lines of plain text. */
-const PRIVATE_KEY =
-  /^-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY)-----\n[\x20-\x7e\n]+\n-----END \1-----$/;
 
 /** Spaces around it come from copying, so they are removed. It is sent in a URL. */
 const yesimToken = z
@@ -30,26 +30,34 @@ const sftpKey = z
   .string()
   .max(16_000)
   .transform((text) => text.replace(/\r\n?/g, "\n").trim())
-  .pipe(z.string().regex(PRIVATE_KEY, "Must be a private key in PEM or OpenSSH format"))
+  .superRefine((text, context) => {
+    const message = sshKeyProblem(text);
+    if (message) context.addIssue({ code: "custom", message });
+  })
   .transform((text) => `${text}\n`);
 
 const formFields = {
   name: lineSchema(200),
   slug: z
     .string()
-    .regex(SLUG, "Must be 3 to 32 lowercase letters and digits, starting with a letter"),
+    .regex(SLUG, "Must be 3 to 32 lowercase letters and digits, starting with a letter")
+    .refine((slug) => !RESERVED_SLUGS.has(slug), "This slug is reserved and cannot be used"),
   /** The customer's contact person. */
   ownerName: lineSchema(200),
   /** The first admin of the tenant's app. */
   ownerEmail: z.email().max(254),
   planId: z.uuid(),
   yesimToken,
+  /** Always port 22. The name is not looked up here: the worker does that when it connects. */
   sftpHost: z
     .string()
     .trim()
     .toLowerCase()
     .max(253)
-    .pipe(z.union([z.hostname(), z.ipv4()], "Must be a host name or an IPv4 address")),
+    .refine(
+      isPublicHost,
+      "Must be a full host name such as sftp.example.com, or an IPv4 address, on the public internet",
+    ),
   sftpUsername: lineSchema(200),
   sftpPassword: sftpPassword.optional(),
   sftpKey: sftpKey.optional(),

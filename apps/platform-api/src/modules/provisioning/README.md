@@ -34,6 +34,27 @@ Built so far:
 - `workflow-steps.ts`: the step names of each job type. Only names, because the API creates the
   step rows but must not load the code that runs them. No workflow is listed yet.
 
+## Endpoints
+
+| Route | Permission | Audited as |
+|---|---|---|
+| `GET /provisioning-jobs/:id` | `provisioning.view` | |
+| `GET /tenants/:id/provisioning-jobs` (`limit`) | `provisioning.view` | |
+| `POST /provisioning-jobs/:id/resume` | `provisioning.resume` (MFA) | `provisioning.resume` |
+| `POST /provisioning-jobs/:id/cancel` | `provisioning.cancel` (MFA, owner only) | `provisioning.cancel` |
+
+- Resume and cancel only save the request and answer 202 at once. The worker does the work.
+- An unknown or badly formed id is 404. A job in the wrong state is 409, and the message says
+  what is possible. Without the queue the answer is 503, and nothing is changed.
+- When a resume and a cancel arrive together, the cancel always counts.
+- The answers show each step's error and output as they were saved. So the rules for steps
+  below are what keeps secrets out of them.
+
+**Cancel is not complete yet.** Nothing checks whether the tenant is already live, so a cancel
+could remove a tenant that is in use. The check belongs to the create-tenant workflow (step 2.1
+of P0-A09). Until then no workflow is listed, so there are no jobs to cancel. Do not list one
+without that check.
+
 ## How a job runs
 
 `JobRunner` handles a message by running the job from its first step that is not done. A

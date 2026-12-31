@@ -9,7 +9,7 @@ the folder `worker/`.
 |---|---|---|
 | `GET /tenants` (`status`, `search`, `limit`, `cursor`) | `tenant.view` | |
 | `GET /tenants/:id` | `tenant.view` | |
-| `POST /tenants` | `tenant.create` (MFA); the internal plan also `plan.internal.assign` (MFA) | `tenant.create`, `provisioning.start` |
+| `POST /tenants` | `tenant.create` and `yesim_connection.create` (both MFA); the internal plan also `plan.internal.assign` (MFA) | `tenant.create`, `provisioning.start` |
 | `PATCH /tenants/:id` | `tenant.update` | `tenant.update` |
 | `PATCH /tenants/:id/limits` | `tenant_limit.update` | `limit.update` |
 | `POST /tenants/:id/suspend` | `tenant.suspend` (MFA) | `tenant.suspend` |
@@ -31,7 +31,7 @@ the folder `worker/`.
 `POST /tenants` (`new-tenant.service.ts`) takes the form of Development Reference 5.1, saves the
 tenant and creates the job that sets it up. The order matters:
 
-1. Check the input, the plan and the queue. Without a "create" workflow, the settings for calls
+1. Check the input, the second permission, the plan and the queue. Without a "create" workflow, the settings for calls
    to the worker, or `TENANT_BASE_DOMAIN`, the answer is 503. Nothing is saved until here.
 2. Save the form (`tenant_form_submission`) on its own. If the rest fails, this record lets the
    clean-up delete the secrets that were left behind.
@@ -44,6 +44,17 @@ the worker replaces the secrets that the first try left behind.
 
 - The Yesim token and the SFTP login go only to the worker. They are never saved in the
   database, logged, audited or shown. The rows hold the names of the secrets.
+- The slugs in `reserved-slugs.ts` are refused (422): they are for addresses of our own.
+- The SFTP host must be on the public internet (`isPublicHost` in `src/core/public-address.ts`).
+  Private addresses, other spellings of a number (`127.1`), names of one part such as
+  `postgres`, and names ending in a dot are refused. The port is always 22. The form does not
+  look the name up. **Whoever connects must:** look it up, check every address with
+  `isPublicAddress`, and connect to the address that was checked, never by name again.
+- The SFTP key is checked by `sshKeyProblem` (`src/core/ssh-private-key.ts`), with the parser of
+  the SFTP connection (`ssh2`). It must be one complete private key without a passphrase: OpenSSH
+  (ed25519, RSA, ECDSA) or the older `BEGIN RSA PRIVATE KEY`. The parser cannot read
+  `BEGIN PRIVATE KEY` or `BEGIN EC PRIVATE KEY`; the answer then says how to convert the key. The
+  `ssh-keygen` of macOS cannot convert an ed25519 `BEGIN PRIVATE KEY`; the one of Linux can.
 - The subscription is `active` without an end date, with the plan's price of that moment.
 - Which plan was chosen is in the audit row, with `isInternal`.
 - Everything that frees a slug must use `lockSlug` too.

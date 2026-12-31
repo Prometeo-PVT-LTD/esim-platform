@@ -100,7 +100,7 @@ export class TenantsController {
   @ApiOperation({
     summary: "Create a tenant and start setting it up",
     description:
-      "The new-tenant form. Send either sftpPassword or sftpKey. The internal plan also needs the permission plan.internal.assign (MFA); no other retired plan can be chosen. The Yesim token and the SFTP login are stored by the worker and are never shown again. If anything fails, no tenant is created and the form can be sent again. Audited as tenant.create.",
+      "The new-tenant form. Send either sftpPassword or sftpKey. Also needs the permission yesim_connection.create (MFA). The internal plan also needs the permission plan.internal.assign (MFA); no other retired plan can be chosen. Some slugs are reserved. sftpHost must be on the public internet, and the port is always 22. The Yesim token and the SFTP login are stored by the worker and are never shown again. If anything fails, no tenant is created and the form can be sent again. Audited as tenant.create.",
   })
   @ApiBody({ schema: openApi(newTenantDocSchema) })
   @ApiResponse({ status: 201, schema: openApi(newTenantResponseSchema) })

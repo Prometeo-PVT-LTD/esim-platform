@@ -58,6 +58,11 @@ export class ProvisioningRepository {
     return (await this.db.tenant.findFirst({ where, select: { id: true } })) !== null;
   }
 
+  /** True if there is such a tenant, deleted or not. */
+  async tenantEverExisted(id: string): Promise<boolean> {
+    return (await this.db.tenant.findUnique({ where: { id }, select: { id: true } })) !== null;
+  }
+
   /** Adds a queued job and returns its id. */
   async insertJob(job: NewJob): Promise<string> {
     const { id } = await this.db.provisioningJob.create({ data: job, select: { id: true } });

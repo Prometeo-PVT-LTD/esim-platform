@@ -64,7 +64,9 @@ export class TenantsController {
 - **Each decorator also writes the Swagger docs:** the cookie, the 401, the 403 with the
   code's name, and `x-access` or `x-permission` and `x-requires-mfa` on the route.
 - **One route, one action, one code.** If a route seems to need two codes, it is two
-  actions: split it.
+  actions: split it. The one exception is `POST /tenants`: one form that creates the tenant and
+  its Yesim connection. It declares `tenant.create`, and its service checks the others with
+  `authorize()` before anything is saved, with the same answers and audit row as the guard.
 - **Scope is not covered here.** "May this person see *this* tenant or session?" (for
   example operators ending only their own break-glass sessions) is checked in the service,
   and the answer for something outside the person's scope is 404, not 403.

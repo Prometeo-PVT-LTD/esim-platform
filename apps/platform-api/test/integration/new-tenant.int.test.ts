@@ -3,19 +3,27 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { inspect } from "node:util";
 import type { LoggerService } from "@nestjs/common";
+import ssh2 from "ssh2";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { PrismaService } from "../../src/core/database/prisma.service.js";
 import { QueueConnection } from "../../src/core/queue/queue-connection.js";
+import { SSH_KEY_PROBLEMS } from "../../src/core/ssh-private-key.js";
 import { AuditWriter } from "../../src/modules/audit/audit-writer.js";
+import type { StaffPrincipal } from "../../src/modules/auth/current-staff.js";
 import type { PlatformRole } from "../../src/modules/permissions/permission-codes.js";
 import { INTERNAL_PLAN_CODE } from "../../src/modules/plans/internal-plan.js";
 import { PodmanTenantSecrets } from "../../src/modules/secrets/podman-secret-store.js";
-import { NEW_TENANT_MESSAGES } from "../../src/modules/tenants/new-tenant.service.js";
+import { newTenantSchema } from "../../src/modules/tenants/new-tenant.schemas.js";
+import {
+  NEW_TENANT_MESSAGES,
+  NewTenantService,
+} from "../../src/modules/tenants/new-tenant.service.js";
+import { RESERVED_SLUGS } from "../../src/modules/tenants/reserved-slugs.js";
 import { WorkerCallClient } from "../../src/modules/worker-calls/worker-call-client.js";
 import { FormSecretWriter } from "../../src/modules/worker-calls/worker/form-secret-writer.js";
 import { WorkerCallServer } from "../../src/modules/worker-calls/worker/worker-call-server.js";
 import { FakePodman } from "../fake-podman.js";
-import { newEd25519Pem } from "../test-settings.js";
+import { newEd25519Pem, newSshKey } from "../test-settings.js";
 import { type AuthApp, type Reply, startAuthApp, type TestStaff } from "./auth-app.js";
 
 // The real API and the worker's real side of the socket, on one real database. Only Podman is
@@ -29,8 +37,15 @@ const STEPS = ["first", "second"];
 const values = {
   token: "purple-walrus-picnic",
   password: "orange-badger & breakfast",
-  pem: newEd25519Pem(),
+  key: `${newSshKey().trim()}\n`,
 };
+
+const phraseKey = ssh2.utils.generateKeyPairSync("ed25519", {
+  cipher: "aes256-ctr",
+  rounds: 16,
+  passphrase: "purple walrus",
+}).private;
+const pkcs8Key = newEd25519Pem();
 
 class LogRecorder implements LoggerService {
   text = "";
@@ -262,14 +277,14 @@ describe("POST /tenants", () => {
     it("takes an SFTP key instead, with Windows line ends", async () => {
       const body = form({
         sftpPassword: undefined,
-        sftpKey: ` ${values.pem.replaceAll("\n", "\r\n")}\r\n`,
+        sftpKey: ` ${values.key.replaceAll("\n", "\r\n")}\r\n`,
       });
       expect((await send(body)).status).toBe(201);
       expect(secretsOf(body.slug)).toEqual([
         `strata-${body.slug}-sftp-key`,
         `strata-${body.slug}-yesim-token`,
       ]);
-      expect(await podman.readSecretValue(`strata-${body.slug}-sftp-key`)).toBe(values.pem);
+      expect(await podman.readSecretValue(`strata-${body.slug}-sftp-key`)).toBe(values.key);
     });
 
     it("can use the slug of a cancelled tenant that gave it back", async () => {
@@ -292,7 +307,7 @@ describe("POST /tenants", () => {
 
   describe("a wrong form", () => {
     it.each([
-      ["both SFTP logins", { sftpKey: values.pem }, ""],
+      ["both SFTP logins", { sftpKey: values.key }, ""],
       ["no SFTP login", { sftpPassword: undefined }, ""],
       ["a slug with a dash", { slug: "ac-me" }, "slug"],
       ["a slug that starts with a digit", { slug: "1acme" }, "slug"],
@@ -313,6 +328,69 @@ describe("POST /tenants", () => {
         details: { problems: [{ path }] },
       });
       if (!("slug" in change)) await expectNothingSaved(body.slug);
+    });
+
+    it.each([...RESERVED_SLUGS])("is refused: the reserved slug %s", async (slug) => {
+      const reply = await send(form({ slug }));
+      expect(reply.status).toBe(422);
+      expect(errorOf(reply)).toMatchObject({
+        details: {
+          problems: [{ path: "slug", message: "This slug is reserved and cannot be used" }],
+        },
+      });
+      await expectNothingSaved(slug);
+    });
+
+    // Every kind of address is in test/public-address.test.ts.
+    it.each([
+      "127.0.0.1",
+      "127.1",
+      "2130706433",
+      "0x7f000001",
+      "169.254.169.254",
+      "::ffff:127.0.0.1",
+      "localhost",
+      "LOCALHOST.",
+      "sftp.example.com.",
+      "tenant-postgres",
+      "strata-acme-api",
+    ])("is refused: the SFTP host %s, which the answer does not repeat", async (sftpHost) => {
+      const body = form({ sftpHost });
+      const reply = await send(body);
+      expect(reply.status).toBe(422);
+      expect(errorOf(reply)).toMatchObject({
+        details: {
+          problems: [{ path: "sftpHost", message: expect.stringContaining("public internet") }],
+        },
+      });
+      expect(reply.body.error).not.toHaveProperty("details.problems.1");
+      if (sftpHost !== "sftp.example.com.") expect(reply.text).not.toContain(sftpHost);
+      await expectNothingSaved(body.slug);
+    });
+
+    it("is refused: a port, because it is always 22", async () => {
+      const body = form({ sftpPort: 22 });
+      expect((await send(body)).status).toBe(422);
+      await expectNothingSaved(body.slug);
+    });
+
+    it.each([
+      ["with a passphrase", () => phraseKey, SSH_KEY_PROBLEMS.passphrase],
+      ["in another format", () => pkcs8Key, SSH_KEY_PROBLEMS.wrongFormat],
+      ["cut off", () => values.key.slice(0, 200), SSH_KEY_PROBLEMS.notAKey],
+      ["twice", () => values.key + values.key, SSH_KEY_PROBLEMS.twoKeys],
+    ])("is refused: an SFTP key %s, with exactly this answer", async (_what, key, message) => {
+      const body = form({ sftpPassword: undefined, sftpKey: key() });
+      const reply = await send(body);
+      expect(reply.status).toBe(422);
+      expect(reply.body).toEqual({
+        error: {
+          code: "invalid_input",
+          message: "The request body is not valid",
+          details: { problems: [{ path: "sftpKey", message }] },
+        },
+      });
+      await expectNothingSaved(body.slug);
     });
 
     it.each(["cdrFolder", "tenantImageVersion", "maxEsims", "limits", "status", "notes"])(
@@ -348,6 +426,73 @@ describe("POST /tenants", () => {
         expect([reply.status, errorOf(reply).code]).toEqual([403, "mfa_required"]);
         await expectNothingSaved(body.slug);
       }
+    });
+
+    describe("both permissions are needed", () => {
+      const change = async (sql: string, code: string) => {
+        const { rowCount } = await t.client.query(sql, [code]);
+        expect(rowCount).toBe(1);
+      };
+      const REVOKE = `DELETE FROM platform_role_permission
+        WHERE role_id = (SELECT id FROM platform_role WHERE code = 'operator')
+          AND permission_id = (SELECT id FROM platform_permission WHERE code = $1)`;
+      const GRANT = `INSERT INTO platform_role_permission (role_id, permission_id)
+        SELECT r.id, p.id FROM platform_role r, platform_permission p
+        WHERE r.code = 'operator' AND p.code = $1`;
+
+      it.each([
+        ["tenant.create", "yesim_connection.create"],
+        ["yesim_connection.create", "tenant.create"],
+      ])("a role with only %s is refused, and audited", async (_held, missing) => {
+        const body = form();
+        const requestId = `new-tenant-${next()}`;
+        await change(REVOKE, missing);
+        try {
+          const reply = await send(body, "operator", requestId);
+          expect([reply.status, errorOf(reply).code]).toEqual([403, "forbidden"]);
+        } finally {
+          await change(GRANT, missing);
+        }
+        await expectNothingSaved(body.slug);
+        const events = await auditOf(requestId);
+        // The same row, whether the guard or the service refused.
+        expect(events).toMatchObject([
+          { action: "permission.denied", platformUserId: staff.operator.id, tenantId: null },
+        ]);
+        expect(events[0]!.details).toEqual({
+          permission: missing,
+          method: "POST",
+          route: "/tenants",
+          actor: "staff",
+          ip: "127.0.0.1",
+          userAgent: "node",
+        });
+        expect((await send(body)).status).toBe(201);
+      });
+
+      // Over HTTP the guard asks first, because tenant.create is marked MFA too.
+      it("the second one needs a fresh 2FA code by itself, and that is not audited", async () => {
+        const body = form();
+        const event = vi.fn();
+        const old = new Date(t.clock.now().getTime() - 5 * 60_000 - 1);
+        for (const mfaVerifiedAt of [null, old]) {
+          const principal: StaffPrincipal = {
+            userId: staff.operator.id,
+            sessionId: "00000000-0000-4000-8000-000000000000",
+            role: "operator",
+            permissions: new Set(["tenant.create", "yesim_connection.create"]),
+            mfaVerifiedAt,
+          };
+          const create = t.app
+            .get(NewTenantService)
+            .create(newTenantSchema.parse(body), principal, "made-up", event);
+          await expect(create).rejects.toMatchObject({
+            response: { error: { code: "mfa_required" } },
+          });
+        }
+        expect(event).not.toHaveBeenCalled();
+        await expectNothingSaved(body.slug);
+      });
     });
 
     it("an owner with the normal plan", async () => {
@@ -486,7 +631,7 @@ describe("POST /tenants", () => {
 
       // Again, now with a key: the password of the first try must go too.
       const requestId = `new-tenant-${next()}`;
-      const again = { ...body, sftpPassword: undefined, sftpKey: values.pem };
+      const again = { ...body, sftpPassword: undefined, sftpKey: values.key };
       const reply = await send(again, "operator", requestId);
       expect(reply.status).toBe(201);
       const { id } = reply.body.tenant as { id: string };
@@ -536,7 +681,11 @@ describe("POST /tenants", () => {
     expect(logs.text).toContain("strata-newtenant");
     expect(answers).toContain("Acme Mobile");
 
-    const forms = [values.token, values.password, values.pem.split("\n")[1]!].flatMap((value) => [
+    const keyLines = [values.key, phraseKey, pkcs8Key]
+      .flatMap((key) => key.split("\n"))
+      // Not the BEGIN and END lines, nor an end so short that it could be anywhere.
+      .filter((line) => line.length > 30 && !line.startsWith("-----"));
+    const forms = [values.token, values.password, ...keyLines].flatMap((value) => [
       value,
       encodeURIComponent(value),
       Buffer.from(value).toString("base64").replace(/=+$/, ""),

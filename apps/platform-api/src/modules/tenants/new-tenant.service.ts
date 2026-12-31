@@ -18,6 +18,7 @@ import type { AuditDetails } from "../audit/redact-details.js";
 import type { StaffPrincipal } from "../auth/current-staff.js";
 import { forbidden, mfaRequired } from "../permissions/access-errors.js";
 import { authorize } from "../permissions/authorize.js";
+import type { PermissionCode } from "../permissions/permission-codes.js";
 import { copyPlanLimits, PlanNotFoundError, PlanRetiredError } from "../plans/copy-plan-limits.js";
 import { ProvisioningService } from "../provisioning/provisioning.service.js";
 import type { FormSecretResult } from "../worker-calls/worker-call.js";
@@ -54,7 +55,8 @@ export type NewTenantAuditEvent = (
 
 /**
  * Creates a tenant from the new-tenant form, with the job that sets it up. The caller has
- * checked tenant.create; the internal plan's own permission is checked here.
+ * checked tenant.create. The form also sets up the Yesim connection, so that permission is
+ * checked here, and so is the internal plan's own.
  */
 @Injectable()
 export class NewTenantService {
@@ -77,6 +79,7 @@ export class NewTenantService {
     requestId: string,
     event: NewTenantAuditEvent,
   ): Promise<{ tenant: TenantView; provisioningJobId: string }> {
+    await this.#require("yesim_connection.create", staff, event);
     const allowInternalPlan = await this.#checkPlan(form.planId, staff, event);
     const baseDomain = this.config.TENANT_BASE_DOMAIN;
     if (!baseDomain || !this.worker.isSetUp || !this.provisioning.hasWorkflow("create")) {
@@ -106,6 +109,22 @@ export class NewTenantService {
     }
   }
 
+  /** The access guard's check, for a permission the route itself does not declare. */
+  async #require(
+    permission: PermissionCode,
+    staff: StaffPrincipal,
+    event: NewTenantAuditEvent,
+  ): Promise<void> {
+    const now = this.clock.now();
+    const decision = authorize(staff.permissions, permission, staff.mfaVerifiedAt, now);
+    if (decision === "allowed") return;
+    if (decision === "mfa_required") throw mfaRequired();
+    await this.audit.appendAlone(
+      event("permission.denied", null, { permission, method: "POST", route: "/tenants" }),
+    );
+    throw forbidden();
+  }
+
   /** Refuses a plan this person may not choose. Returns true for the internal plan. */
   async #checkPlan(
     planId: string,
@@ -121,16 +140,7 @@ export class NewTenantService {
       if (plan.status === "retired") throw conflict(NEW_TENANT_MESSAGES.planRetired);
       return false;
     }
-    const permission = "plan.internal.assign";
-    const now = this.clock.now();
-    const decision = authorize(staff.permissions, permission, staff.mfaVerifiedAt, now);
-    if (decision === "mfa_required") throw mfaRequired();
-    if (decision === "forbidden") {
-      await this.audit.appendAlone(
-        event("permission.denied", null, { permission, method: "POST", route: "/tenants" }),
-      );
-      throw forbidden();
-    }
+    await this.#require("plan.internal.assign", staff, event);
     return true;
   }
 

@@ -94,14 +94,17 @@ describe("ProvisioningService.create", () => {
         expect(result.reason).toBeInstanceOf(ActiveJobExistsError);
       }
     }
-    expect(await service.listForTenant(tenantId)).toHaveLength(1);
+    expect(await service.listForTenant(tenantId, 50)).toHaveLength(1);
   });
 
   it("allows a new job once the last one is finished", async () => {
     const first = await service.create(input());
     await prisma.provisioningJob.update({ where: { id: first }, data: { status: "failed" } });
     const second = await service.create(input());
-    expect((await service.listForTenant(tenantId)).map((job) => job.id)).toEqual([second, first]);
+    expect((await service.listForTenant(tenantId, 50)).map((job) => job.id)).toEqual([
+      second,
+      first,
+    ]);
   });
 
   it("refuses a missing or deleted tenant, and a type without a workflow", async () => {
@@ -141,6 +144,8 @@ describe("viewing jobs", () => {
   it("says when a job does not exist", async () => {
     await expect(service.get(randomUUID())).rejects.toBeInstanceOf(JobNotFoundError);
     await expect(service.get("not-a-uuid")).rejects.toBeInstanceOf(JobNotFoundError);
-    expect(await service.listForTenant(randomUUID())).toEqual([]);
+    for (const id of [randomUUID(), "not-a-uuid"]) {
+      await expect(service.listForTenant(id, 50)).rejects.toBeInstanceOf(TenantNotFoundError);
+    }
   });
 });

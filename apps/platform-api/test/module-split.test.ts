@@ -45,10 +45,10 @@ describe("the split between the API and the worker", () => {
     expect(files).toContain("modules/worker-calls/worker/worker-call-server.ts");
   });
 
-  it("never loads the tenant or plan endpoints in the worker", () => {
+  it("never loads the tenant, plan or provisioning endpoints in the worker", () => {
     const files = loadedFrom("main.worker.ts");
-    expect(files.filter((file) => /^modules\/(tenants|plans)\/.*controller/.test(file))).toEqual(
-      [],
-    );
+    expect(
+      files.filter((file) => /^modules\/(tenants|plans|provisioning)\/.*controller/.test(file)),
+    ).toEqual([]);
   });
 });

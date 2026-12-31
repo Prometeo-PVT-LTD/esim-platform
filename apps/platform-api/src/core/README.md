@@ -33,6 +33,9 @@ Shared building blocks every module uses. Built so far:
 - `error-code.ts`: a short, safe name for an unknown error, whose message may hold secrets.
 - `unexpected-error.ts`: what may be logged about an unexpected error: its code or class and
   its stack frames, never its message.
+- `public-address.ts`: is this address, or this host name, on the public internet? For every
+  server that staff can type in, so that nobody can point the platform at its own network.
+- `ssh-private-key.ts`: can this private key be used for SFTP? If not, a fixed text says why.
 - `http/`: checks of the client's address, the Origin header, bodies and queries, and error
   answers. An error answer or a log line never holds anything the caller sent:
   - `safe-error.filter.ts` handles every error of every route. It passes an error on only if

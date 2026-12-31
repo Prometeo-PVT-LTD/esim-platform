@@ -11,7 +11,7 @@ import {
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { AuditWriter } from "../../src/modules/audit/audit-writer.js";
 import { Public } from "../../src/modules/permissions/access.decorators.js";
-import { newEd25519Pem } from "../test-settings.js";
+import { newSshKey } from "../test-settings.js";
 import { ADMIN_ORIGIN, type AuthApp, startAuthApp } from "./auth-app.js";
 
 // An error answer, and our own log, never contain anything the caller sent: no values and no
@@ -284,7 +284,7 @@ describe("a wrong value in a known field", () => {
       "text after the key",
       "POST",
       "/tenants",
-      newTenant({ sftpPassword: undefined, sftpKey: newEd25519Pem() + MARKER }),
+      newTenant({ sftpPassword: undefined, sftpKey: newSshKey() + MARKER }),
       "sftpKey",
     ],
   ])("%s route: 422 with the field's name", async (_name, method, path, body, field) => {
