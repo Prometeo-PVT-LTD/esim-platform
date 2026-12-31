@@ -86,6 +86,7 @@ describe("every route of the API declares its access", () => {
         "PATCH /plans/:id plan.update",
         "POST /plans/:id/retire plan.retire",
         "GET /tenants tenant.view",
+        "POST /tenants tenant.create",
         "GET /tenants/:id tenant.view",
         "PATCH /tenants/:id tenant.update",
         "PATCH /tenants/:id/limits tenant_limit.update",

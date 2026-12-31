@@ -35,6 +35,7 @@ repo-root `.env` (copy `.env.example`); the containers get them from `infra/comp
 | `APP_ENV` | `production` or `development`. Unset means `production`, so the safety checks apply |
 | `PORT` | Port of the API. Default 5000 |
 | `ADMIN_ALLOWED_IPS` | IP addresses or CIDR ranges allowed to use the admin app, comma-separated. Empty is allowed only when `APP_ENV` is `development` (the check is then off) |
+| `TENANT_BASE_DOMAIN` | API only. The domain under which new tenants get their address, `<slug>.<domain>`; `localhost` on your own machine. Not set: new tenants cannot be created |
 
 **Secrets** are never in `.env`, the code or the database. Each one is a file, and its
 `*_FILE` variable holds the file's path. Locally the files live in `.secrets/` in the repo

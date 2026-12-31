@@ -11,6 +11,7 @@ import {
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { AuditWriter } from "../../src/modules/audit/audit-writer.js";
 import { Public } from "../../src/modules/permissions/access.decorators.js";
+import { newEd25519Pem } from "../test-settings.js";
 import { ADMIN_ORIGIN, type AuthApp, startAuthApp } from "./auth-app.js";
 
 // An error answer, and our own log, never contain anything the caller sent: no values and no
@@ -183,6 +184,19 @@ const plan = (changes: Record<string, unknown> = {}) => ({
   ...changes,
 });
 
+const newTenant = (changes: Record<string, unknown> = {}) => ({
+  name: "Made Up",
+  slug: "madeup",
+  ownerName: "Made Up",
+  ownerEmail: "made.up@example.com",
+  planId: ID,
+  yesimToken: "made-up",
+  sftpHost: "sftp.example.com",
+  sftpUsername: "made-up",
+  sftpPassword: "made-up",
+  ...changes,
+});
+
 /** One route for each of the ways a body is checked. */
 const ROUTES = [
   ["sign-in", "POST", "/auth/sign-in"],
@@ -190,6 +204,7 @@ const ROUTES = [
   ["staff", "PATCH", `/staff/${ID}`],
   ["tenant", "PATCH", `/tenants/${ID}`],
   ["plan", "POST", "/plans"],
+  ["new tenant", "POST", "/tenants"],
 ] as const;
 
 describe("a broken JSON body", () => {
@@ -210,6 +225,7 @@ describe("an unknown field whose name is the marker", () => {
   it.each([
     ["tenant", "PATCH", `/tenants/${ID}`, {}],
     ["plan", "POST", "/plans", plan()],
+    ["new tenant", "POST", "/tenants", newTenant()],
   ])("%s route: 422 without the name", async (_name, method, path, body) => {
     const answer = await send(method, path, JSON.stringify({ ...body, [MARKER]: 1 }));
     expectNoLeak(answer);
@@ -261,6 +277,16 @@ describe("a wrong value in a known field", () => {
     ["staff", "PATCH", `/staff/${ID}`, { email: MARKER }, "email"],
     ["tenant", "PATCH", `/tenants/${ID}`, { ownerEmail: MARKER }, "ownerEmail"],
     ["plan", "POST", "/plans", plan({ billingInterval: MARKER }), "billingInterval"],
+    ["token", "POST", "/tenants", newTenant({ yesimToken: `${MARKER} x` }), "yesimToken"],
+    ["password", "POST", "/tenants", newTenant({ sftpPassword: `${MARKER}\n` }), "sftpPassword"],
+    ["key", "POST", "/tenants", newTenant({ sftpPassword: undefined, sftpKey: MARKER }), "sftpKey"],
+    [
+      "text after the key",
+      "POST",
+      "/tenants",
+      newTenant({ sftpPassword: undefined, sftpKey: newEd25519Pem() + MARKER }),
+      "sftpKey",
+    ],
   ])("%s route: 422 with the field's name", async (_name, method, path, body, field) => {
     const answer = await send(method, path, JSON.stringify(body));
     expectNoLeak(answer);

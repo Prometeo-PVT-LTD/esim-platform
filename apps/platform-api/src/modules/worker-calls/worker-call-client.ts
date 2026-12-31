@@ -57,6 +57,11 @@ export class WorkerCallClient {
     private readonly timeoutMs: number = TIMEOUT_MS,
   ) {}
 
+  /** False when WORKER_CALL_SOCKET and WORKER_CALL_KEY_FILE are not set: every call fails. */
+  get isSetUp(): boolean {
+    return this.config !== null;
+  }
+
   /** Stores the secret, or replaces it. Can be repeated. Throws a WorkerCallError. */
   async storeFormSecret(request: FormSecretRequest, requestId: string): Promise<FormSecretResult> {
     if (!this.config) throw new WorkerCallError("worker_not_set_up");

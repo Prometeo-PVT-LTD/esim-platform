@@ -52,6 +52,11 @@ export class ProvisioningService {
     checkWorkflowSteps(workflows);
   }
 
+  /** Whether jobs of this type can be created. */
+  hasWorkflow(type: ProvisioningJobType): boolean {
+    return this.workflows[type] !== undefined;
+  }
+
   /** Creates a job for an existing tenant and returns its id. */
   async create(input: CreateJobInput): Promise<string> {
     // First, so a queue that cannot be reached never keeps a transaction open.

@@ -9,6 +9,7 @@ the folder `worker/`.
 |---|---|---|
 | `GET /tenants` (`status`, `search`, `limit`, `cursor`) | `tenant.view` | |
 | `GET /tenants/:id` | `tenant.view` | |
+| `POST /tenants` | `tenant.create` (MFA); the internal plan also `plan.internal.assign` (MFA) | `tenant.create`, `provisioning.start` |
 | `PATCH /tenants/:id` | `tenant.update` | `tenant.update` |
 | `PATCH /tenants/:id/limits` | `tenant_limit.update` | `limit.update` |
 | `POST /tenants/:id/suspend` | `tenant.suspend` (MFA) | `tenant.suspend` |
@@ -24,6 +25,30 @@ the folder `worker/`.
 - The audit row has the values before and after. Audit rows can never be deleted, so names and
   emails that were changed stay in the audit log. For `notes` it only says that they changed
   (`"textChanged": ["notes"]`), never the old or new text.
+
+## Creating a tenant
+
+`POST /tenants` (`new-tenant.service.ts`) takes the form of Development Reference 5.1, saves the
+tenant and creates the job that sets it up. The order matters:
+
+1. Check the input, the plan and the queue. Without a "create" workflow, the settings for calls
+   to the worker, or `TENANT_BASE_DOMAIN`, the answer is 503. Nothing is saved until here.
+2. Save the form (`tenant_form_submission`) on its own. If the rest fails, this record lets the
+   clean-up delete the secrets that were left behind.
+3. In one transaction: lock the slug, check that no tenant has it, let the worker store the
+   secrets, save everything, write the audit rows. **The audit rows come last:** the worker may
+   have to write one of its own meanwhile (see `src/modules/worker-calls/README.md`).
+
+If step 3 fails, no tenant exists and the form can be sent again. It gets a new tenant id, and
+the worker replaces the secrets that the first try left behind.
+
+- The Yesim token and the SFTP login go only to the worker. They are never saved in the
+  database, logged, audited or shown. The rows hold the names of the secrets.
+- The subscription is `active` without an end date, with the plan's price of that moment.
+- Which plan was chosen is in the audit row, with `isInternal`.
+- Everything that frees a slug must use `lockSlug` too.
+
+**Until the "create" workflow is built (part 2 of P0-A09), this always answers 503.**
 
 ## Limits, suspend and resume
 

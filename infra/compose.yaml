@@ -80,6 +80,8 @@ services:
     environment:
       <<: *platform-environment
       SWAGGER_ENABLED: "true"
+      # A new tenant's address is <slug>.localhost
+      TENANT_BASE_DOMAIN: localhost
     secrets: *platform-secrets
     volumes:
       # Read-only: the API can use the worker's socket but cannot change or replace it.

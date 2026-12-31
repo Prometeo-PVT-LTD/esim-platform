@@ -246,6 +246,21 @@ describe("another tenant's secret", () => {
     expect(await labelOf(owner)).toBe(owner.tenantId);
   });
 
+  it("does not hold back a slug that a cancelled tenant gave back, only one it still has", async () => {
+    const old = newForm();
+    await addTenant(old, { status: "cancelled" });
+    const next = newForm(old.slug);
+    expect(await refused(send(next))).toBe("worker_conflict");
+    expect(podman.names()).toEqual([]);
+
+    await setup.prisma.tenant.update({
+      where: { id: old.tenantId },
+      data: { slugReleasedAt: new Date() },
+    });
+    expect(await send(next)).toMatchObject({ result: "created" });
+    expect(await labelOf(next)).toBe(next.tenantId);
+  });
+
   it("cannot be added next to that tenant's own", async () => {
     const owner = newForm();
     await addTenant(owner);
