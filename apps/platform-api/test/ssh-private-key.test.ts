@@ -85,6 +85,7 @@ describe("sshKeyProblem", () => {
       const problem = check(make());
       expect(problem).toBe(SSH_KEY_PROBLEMS.wrongFormat);
       expect(problem).toContain("BEGIN OPENSSH PRIVATE KEY");
+      expect(problem).toContain("run this on the copy");
       expect(problem).toContain('ssh-keygen -p -N "" -f');
     });
 

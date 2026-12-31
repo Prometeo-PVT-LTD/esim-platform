@@ -78,7 +78,8 @@ message holds only the job id; everything else is in `provisioning_job` and
 - **Stopping:** the worker finishes its current steps, for up to 45 seconds. A step that takes
   longer is told to stop and runs again later.
 - **Resume:** only from `failed` or `waiting_manual`. The job continues at the step where it
-  stopped, with fresh attempts.
+  stopped, with fresh attempts. Steps before it that a new Yesim token or SFTP login has reset
+  run first (`src/modules/tenants/README.md`).
 - **Cancel:** possible until the job has succeeded, also after it failed. The current step
   finishes first. Then the workflow's `cleanUp` runs as an extra last step, `clean_up`, and the
   job becomes `cancelled`. Steps that never ran become `skipped`. If the clean-up fails, the
@@ -100,5 +101,7 @@ message holds only the job id; everything else is in `provisioning_job` and
 - A workflow's `cleanUp` can run after any step, or before the first. It must remove only what
   this job made. A job that failed long ago can still be resumed or cancelled, so steps and
   clean-up must check that the tenant's current state still allows it.
+- A clean-up must look at what exists, not at the status of the steps: a new Yesim token or SFTP
+  login sets `deploy_runtime` back to `pending` while its containers are still there.
 - Add the step's name to `workflow-steps.ts` and its code to `PLATFORM_WORKFLOWS`. The worker
   does not start if the two differ.

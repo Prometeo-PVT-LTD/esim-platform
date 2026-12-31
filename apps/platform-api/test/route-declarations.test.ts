@@ -89,6 +89,8 @@ describe("every route of the API declares its access", () => {
         "POST /provisioning-jobs/:id/resume provisioning.resume",
         "POST /provisioning-jobs/:id/cancel provisioning.cancel",
         "GET /tenants/:id/provisioning-jobs provisioning.view",
+        "PUT /tenants/:id/yesim-token yesim_connection.token.rotate",
+        "PUT /tenants/:id/sftp-login yesim_connection.cdr_access.update",
         "GET /tenants tenant.view",
         "POST /tenants tenant.create",
         "GET /tenants/:id tenant.view",

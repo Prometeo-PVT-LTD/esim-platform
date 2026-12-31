@@ -20,6 +20,12 @@ import {
 } from "./provisioning.repository.js";
 import { checkWorkflowSteps, WORKFLOW_STEPS, type WorkflowSteps } from "./workflow-steps.js";
 
+/**
+ * Longer than the default of 5 seconds: while a new token or SFTP login is stored, the job is
+ * locked until the worker has answered.
+ */
+const CHANGE_TRANSACTION = { timeout: 60_000, maxWait: 10_000 };
+
 export interface CreateJobInput {
   readonly tenantId: string;
   readonly type: ProvisioningJobType;
@@ -99,7 +105,9 @@ export class ProvisioningService {
         throw new JobStateError(whyNotResumed(job));
       }
       await oneActiveJob(() => jobs.requeueJob(job.id));
-      await jobs.resetStep(job.id, job.currentStep);
+      if (!(await jobs.resetStep(job.id, job.currentStep))) {
+        throw new JobStateError("This job cannot be resumed. It can only be cancelled");
+      }
       return true;
     });
   }
@@ -150,7 +158,7 @@ export class ProvisioningService {
         requestId,
         details: { jobId: job.id, status: job.status, step: job.currentStep },
       });
-    });
+    }, CHANGE_TRANSACTION);
   }
 
   /** One job with its steps in order. */

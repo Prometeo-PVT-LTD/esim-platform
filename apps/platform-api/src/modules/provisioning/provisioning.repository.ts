@@ -1,7 +1,7 @@
-import type {
+import {
   Prisma,
-  ProvisioningJobStatus,
-  ProvisioningJobType,
+  type ProvisioningJobStatus,
+  type ProvisioningJobType,
 } from "../../generated/prisma/client.js";
 
 /** A job as it is shown to staff. Outputs hold names and ids, and errors are safe texts. */
@@ -46,6 +46,23 @@ export interface LockedJob {
   readonly status: ProvisioningJobStatus;
   readonly currentStep: string | null;
   readonly cancelRequestedAt: Date | null;
+}
+
+const NEVER_STARTED = {
+  status: "pending",
+  attempts: 0,
+} as const satisfies Prisma.ProvisioningJobStepWhereInput;
+
+const FRESH = {
+  ...NEVER_STARTED,
+  startedAt: null,
+  finishedAt: null,
+  error: null,
+  output: Prisma.DbNull,
+};
+
+function startedOf(provisioningJobId: string, stepKeys: readonly string[]) {
+  return { provisioningJobId, stepKey: { in: [...stepKeys] }, NOT: NEVER_STARTED };
 }
 
 /** Reads and writes provisioning_job and provisioning_job_step. */
@@ -99,15 +116,40 @@ export class ProvisioningRepository {
     });
   }
 
-  /** Gives a failed or waiting step fresh attempts. */
-  async resetStep(jobId: string, stepKey: string): Promise<void> {
-    await this.db.provisioningJobStep.update({
+  /**
+   * Gives a failed or waiting step fresh attempts. False if it is in another state. A step that
+   * was reset already, by a new token or SFTP login, is fine as it is.
+   */
+  async resetStep(jobId: string, stepKey: string): Promise<boolean> {
+    const { count } = await this.db.provisioningJobStep.updateMany({
       where: {
-        provisioningJobId_stepKey: { provisioningJobId: jobId, stepKey },
-        status: { in: ["failed", "waiting_manual"] },
+        provisioningJobId: jobId,
+        stepKey,
+        OR: [{ status: { in: ["failed", "waiting_manual"] } }, NEVER_STARTED],
       },
-      data: { status: "pending", attempts: 0, startedAt: null, finishedAt: null, error: null },
+      data: FRESH,
     });
+    return count === 1;
+  }
+
+  /**
+   * Makes these steps run again, whatever their result was, if they had started. Returns the
+   * ones it changed, in the job's order. Lock the job first, and only when it is stopped.
+   */
+  async resetStarted(jobId: string, stepKeys: readonly string[]): Promise<string[]> {
+    const where = startedOf(jobId, stepKeys);
+    const steps = await this.db.provisioningJobStep.findMany({
+      where,
+      orderBy: { position: "asc" },
+      select: { stepKey: true },
+    });
+    await this.db.provisioningJobStep.updateMany({ where, data: FRESH });
+    return steps.map((step) => step.stepKey);
+  }
+
+  /** True if one of these steps has started since it was made or reset. */
+  async anyStarted(jobId: string, stepKeys: readonly string[]): Promise<boolean> {
+    return (await this.db.provisioningJobStep.count({ where: startedOf(jobId, stepKeys) })) > 0;
   }
 
   async requestCancel(id: string, at: Date): Promise<void> {
@@ -116,6 +158,16 @@ export class ProvisioningRepository {
 
   async findJob(id: string): Promise<JobView | null> {
     return this.db.provisioningJob.findUnique({ where: { id }, select: JOB_VIEW });
+  }
+
+  /** The tenant's newest job of this type. */
+  async newestJobId(tenantId: string, type: ProvisioningJobType): Promise<string | null> {
+    const job = await this.db.provisioningJob.findFirst({
+      where: { tenantId, type },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      select: { id: true },
+    });
+    return job?.id ?? null;
   }
 
   /** The tenant's jobs, newest first. */

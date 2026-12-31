@@ -10,7 +10,7 @@ import { tenantResponseSchema } from "./tenants.schemas.js";
 const SLUG = /^[a-z][a-z0-9]{2,31}$/;
 
 /** Spaces around it come from copying, so they are removed. It is sent in a URL. */
-const yesimToken = z
+export const yesimToken = z
   .string()
   .trim()
   .min(1)
@@ -36,18 +36,8 @@ const sftpKey = z
   })
   .transform((text) => `${text}\n`);
 
-const formFields = {
-  name: lineSchema(200),
-  slug: z
-    .string()
-    .regex(SLUG, "Must be 3 to 32 lowercase letters and digits, starting with a letter")
-    .refine((slug) => !RESERVED_SLUGS.has(slug), "This slug is reserved and cannot be used"),
-  /** The customer's contact person. */
-  ownerName: lineSchema(200),
-  /** The first admin of the tenant's app. */
-  ownerEmail: z.email().max(254),
-  planId: z.uuid(),
-  yesimToken,
+/** The SFTP login. Exactly one of the password and the key: see oneSftpLogin. */
+export const sftpFields = {
   /** Always port 22. The name is not looked up here: the worker does that when it connects. */
   sftpHost: z
     .string()
@@ -62,12 +52,28 @@ const formFields = {
   sftpPassword: sftpPassword.optional(),
   sftpKey: sftpKey.optional(),
 };
+export const SFTP_LOGIN_MESSAGE = "Send either sftpPassword or sftpKey, and not both";
+export const oneSftpLogin = (form: { sftpPassword?: string; sftpKey?: string }): boolean =>
+  (form.sftpPassword === undefined) !== (form.sftpKey === undefined);
+
+const formFields = {
+  name: lineSchema(200),
+  slug: z
+    .string()
+    .regex(SLUG, "Must be 3 to 32 lowercase letters and digits, starting with a letter")
+    .refine((slug) => !RESERVED_SLUGS.has(slug), "This slug is reserved and cannot be used"),
+  /** The customer's contact person. */
+  ownerName: lineSchema(200),
+  /** The first admin of the tenant's app. */
+  ownerEmail: z.email().max(254),
+  planId: z.uuid(),
+  yesimToken,
+  ...sftpFields,
+};
 
 export const newTenantSchema = z
   .strictObject(formFields)
-  .refine((form) => (form.sftpPassword === undefined) !== (form.sftpKey === undefined), {
-    message: "Send either sftpPassword or sftpKey, and not both",
-  });
+  .refine(oneSftpLogin, { message: SFTP_LOGIN_MESSAGE });
 export type NewTenantForm = z.infer<typeof newTenantSchema>;
 
 /** The same for the API documentation, which cannot show the clean-up of the key. */

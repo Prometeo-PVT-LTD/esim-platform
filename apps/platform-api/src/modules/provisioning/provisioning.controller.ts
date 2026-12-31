@@ -15,6 +15,7 @@ import { errorBody, standardErrorSchema } from "../../core/http/error-body.js";
 import { ZodQueryPipe } from "../../core/http/zod-query.pipe.js";
 import { QueueUnavailableError } from "../../core/queue/queue-connection.js";
 import { RequestId } from "../../core/request-id.js";
+import { Prisma } from "../../generated/prisma/client.js";
 import { openApi } from "../auth/auth.schemas.js";
 import { CurrentStaff, type StaffPrincipal } from "../auth/current-staff.js";
 import { RequirePermission } from "../permissions/access.decorators.js";
@@ -37,6 +38,8 @@ import { type ChangeJobInput, ProvisioningService } from "./provisioning.service
 
 export const JOB_QUEUE_DOWN =
   "The job queue cannot be reached, so nothing was changed. Try again later";
+
+export const JOB_TOO_SLOW = "This took too long, so nothing was changed. Try again later";
 
 const error = (status: number, description: string) => ({
   status,
@@ -167,6 +170,11 @@ export class ProvisioningController {
       if (cause instanceof QueueUnavailableError) {
         this.#logger.error(cause.message);
         throw new ServiceUnavailableException(errorBody("unavailable", JOB_QUEUE_DOWN));
+      }
+      // Another request had the job for too long.
+      if (cause instanceof Prisma.PrismaClientKnownRequestError && cause.code === "P2028") {
+        this.#logger.error("A job was not changed: it took too long");
+        throw new ServiceUnavailableException(errorBody("unavailable", JOB_TOO_SLOW));
       }
       throw cause;
     }

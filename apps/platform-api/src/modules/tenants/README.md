@@ -10,6 +10,8 @@ the folder `worker/`.
 | `GET /tenants` (`status`, `search`, `limit`, `cursor`) | `tenant.view` | |
 | `GET /tenants/:id` | `tenant.view` | |
 | `POST /tenants` | `tenant.create` and `yesim_connection.create` (both MFA); the internal plan also `plan.internal.assign` (MFA) | `tenant.create`, `provisioning.start` |
+| `PUT /tenants/:id/yesim-token` | `yesim_connection.token.rotate` (MFA) | `yesim_connection.token.rotate` |
+| `PUT /tenants/:id/sftp-login` | `yesim_connection.cdr_access.update` (MFA) | `yesim_connection.cdr_access.update` |
 | `PATCH /tenants/:id` | `tenant.update` | `tenant.update` |
 | `PATCH /tenants/:id/limits` | `tenant_limit.update` | `limit.update` |
 | `POST /tenants/:id/suspend` | `tenant.suspend` (MFA) | `tenant.suspend` |
@@ -53,13 +55,37 @@ the worker replaces the secrets that the first try left behind.
 - The SFTP key is checked by `sshKeyProblem` (`src/core/ssh-private-key.ts`), with the parser of
   the SFTP connection (`ssh2`). It must be one complete private key without a passphrase: OpenSSH
   (ed25519, RSA, ECDSA) or the older `BEGIN RSA PRIVATE KEY`. The parser cannot read
-  `BEGIN PRIVATE KEY` or `BEGIN EC PRIVATE KEY`; the answer then says how to convert the key. The
-  `ssh-keygen` of macOS cannot convert an ed25519 `BEGIN PRIVATE KEY`; the one of Linux can.
+  `BEGIN PRIVATE KEY` or `BEGIN EC PRIVATE KEY`; the answer then says how to convert the key.
+  **Run that command on a copy: `ssh-keygen -p` changes the file itself.** The `ssh-keygen` of
+  macOS cannot convert an ed25519 `BEGIN PRIVATE KEY`; the one of Linux can.
 - The subscription is `active` without an end date, with the plan's price of that moment.
 - Which plan was chosen is in the audit row, with `isInternal`.
 - Everything that frees a slug must use `lockSlug` too.
 
 **Until the "create" workflow is built (part 2 of P0-A09), this always answers 503.**
+
+## Replacing the Yesim token or the SFTP login
+
+When a check of the create job shows that one of them is wrong, staff send a new one
+(`yesim-access.service.ts`) and then resume the job. The checks are those of the form.
+
+- **Only while the create job is `failed` or `waiting_manual`**, no cancel is requested, the
+  tenant never went live and `go_live_requested_at` is empty. Otherwise 409, with the reason.
+- **Two transactions, each with the job locked.** The first resets the steps that must run again.
+  The second checks everything once more, lets the worker store the secret, then saves the rest
+  and the audit row. If the job ran in between, the answer is 409 and nothing is stored.
+
+| New | Runs again |
+|---|---|
+| Yesim token | `verify_yesim_api`, `verify_sftp`, and `deploy_runtime` if it had started |
+| SFTP login | `verify_sftp`, and `deploy_runtime` if it had started |
+
+- **After a crash or a 503** the job can be resumed, but it is not certain which secret is stored.
+  So send it again before resuming. The steps check whatever is there.
+- **Host key:** the saved fingerprint stays, also for another host, and a server with another key
+  is refused. To accept a new key, confirm it with Yesim and send its exact fingerprint as
+  `sftpHostKeyFingerprint`. The audit row has the old and the new one (`hostFingerprint`).
+- After a change between a password and a key, only the new one is left in Podman.
 
 ## Limits, suspend and resume
 

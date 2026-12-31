@@ -1,7 +1,7 @@
 # Worker calls
 
-How `platform-api` gives the secrets of the new-tenant form to the worker, the only one that
-may write them to Podman (Development Reference 5.2). It is HTTP over a Unix socket that only
+How `platform-api` gives the secrets of the new-tenant form, and later replacements of them, to the
+worker, the only one that may write them to Podman (Development Reference 5.2). It is HTTP over a Unix socket that only
 those two share, with one call: store or replace one secret.
 
 | File | Loaded by | What it does |

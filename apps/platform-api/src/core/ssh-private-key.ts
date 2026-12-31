@@ -10,7 +10,7 @@ export const SSH_KEY_PROBLEMS = {
   twoKeys: "There is more than one key here; please provide only one",
   passphrase: "This key is protected by a passphrase; please provide a key without one",
   wrongFormat:
-    'This key format is not supported; please provide a key that starts with "BEGIN OPENSSH PRIVATE KEY". To convert a copy of your key file, run: ssh-keygen -p -N "" -f <key file>',
+    'This key format is not supported; please provide a key that starts with "BEGIN OPENSSH PRIVATE KEY". To convert yours, make a copy of the key file and run this on the copy, because it changes the file itself: ssh-keygen -p -N "" -f <copy>',
 } as const;
 
 /** The whole key, on lines of plain text, with nothing around it. */

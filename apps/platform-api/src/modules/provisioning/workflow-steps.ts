@@ -12,6 +12,11 @@ export const WORKFLOW_STEPS = Symbol("WORKFLOW_STEPS");
 /** No workflow is built yet. The first is create-tenant (P0-A09). */
 export const PLATFORM_WORKFLOW_STEPS: WorkflowSteps = {};
 
+/** Steps of the create job that a new Yesim token or SFTP login runs again. */
+export const VERIFY_YESIM_API_STEP = "verify_yesim_api";
+export const VERIFY_SFTP_STEP = "verify_sftp";
+export const DEPLOY_RUNTIME_STEP = "deploy_runtime";
+
 /** The runner adds this step itself when a job is cancelled. */
 export const CLEAN_UP_STEP = "clean_up";
 
