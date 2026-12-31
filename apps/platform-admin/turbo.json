@@ -1,0 +1,15 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "test:integration": {
+      "dependsOn": [
+        "^build",
+        "@esim-platform/contracts#build",
+        "@esim-platform/platform-api#db:generate"
+      ],
+      "cache": false,
+      "env": ["DATABASE_URL"]
+    }
+  }
+}
