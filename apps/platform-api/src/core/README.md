@@ -31,6 +31,16 @@ Shared building blocks every module uses. Built so far:
   the worker only. pg-boss saves what a handler
   throws, so it is only ever given a code, never the error itself.
 - `error-code.ts`: a short, safe name for an unknown error, whose message may hold secrets.
+- `unexpected-error.ts`: what may be logged about an unexpected error: its code or class and
+  its stack frames, never its message.
+- `http/`: checks of the client's address, the Origin header, bodies and queries, and error
+  answers. An error answer or a log line never holds anything the caller sent:
+  - `safe-error.filter.ts` handles every error of every route. It passes an error on only if
+    its body is `{ error: { code, message } }` or the older `{ message }`. Any other error,
+    such as Nest's own for broken JSON or an unknown URL, keeps its status and gets a fixed
+    text.
+  - `invalid-input.ts` makes the list of problems for every body and query check. It names
+    fields we know; an unknown one is only called "Unknown field".
 - `request-id.ts`: gives every request an id. A valid `X-Request-Id` (1 to 200 visible
   ASCII characters) is kept, otherwise a new UUID is made. The id is returned in the same
   response header. Controllers get it with the `@RequestId()` parameter and pass it on to

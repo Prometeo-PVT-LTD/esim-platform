@@ -1,6 +1,8 @@
 import { type DynamicModule, Module } from "@nestjs/common";
+import { APP_FILTER } from "@nestjs/core";
 import { ConfigModule } from "./core/config/config.module.js";
 import { DatabaseModule } from "./core/database/database.module.js";
+import { SafeErrorFilter } from "./core/http/safe-error.filter.js";
 import { QueueModule } from "./core/queue/queue.module.js";
 import { SecretStoreModule } from "./core/secrets/secret-store.module.js";
 import type { Settings } from "./core/startup.js";
@@ -39,6 +41,7 @@ export class ApiModule {
         PlansModule,
         ProvisioningModule,
       ],
+      providers: [{ provide: APP_FILTER, useClass: SafeErrorFilter }],
     };
   }
 }
